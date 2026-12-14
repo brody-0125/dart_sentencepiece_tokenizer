@@ -1256,7 +1256,11 @@ class SentencePieceTokenizer {
       final transformedChars = <int>[];
       final transformedAlignment = <(int, int)?>[];
       for (var i = 0; i < chars.length; i++) {
-        if (_isWhitespaceRune(chars[i])) {
+        // Hugging Face's Metaspace replaces only U+0020 (`normalized.replace(
+        // ' ', replacement)`). Tabs, newlines and NBSP stay literal characters
+        // for the vocabulary / byte fallback; anything the normalizer maps to a
+        // space (a Precompiled charsmap, a Replace) is a space by now.
+        if (chars[i] == 0x20) {
           transformedChars.addAll(replacement);
           transformedAlignment.addAll(
             List<(int, int)?>.filled(replacement.length, source[i]),
@@ -1301,7 +1305,9 @@ class SentencePieceTokenizer {
               !_startsWith(transformedChars, end, replacement)) {
             end++;
           }
-          if (end > markerStart) {
+          // A marker with nothing after it (a run of spaces, a trailing space)
+          // is a chunk of its own, as in Hugging Face's `MergedWithNext` split.
+          if (end > markerStart || markerStart != start) {
             final chunkStart = markerStart == start
                 ? start
                 : markerStart - replacement.length;
