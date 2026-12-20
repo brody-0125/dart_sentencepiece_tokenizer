@@ -51,6 +51,48 @@ void main() {
       expect(reader.readFloat(), closeTo(1.0, 0.0001));
     });
 
+    test('skipField moves past a length-delimited field', () {
+      final reader = ProtobufReader(Uint8List.fromList([0x02, 0xAA, 0xBB, 7]));
+      reader.skipField(WireType.lengthDelimited);
+      expect(reader.position, 3);
+      expect(reader.readVarint(), 7);
+    });
+
+    test('refuses a negative length', () {
+      // Field 100, length-delimited, length -12: skipping it would return to
+      // the start of the data.
+      final data = Uint8List.fromList([
+        0xA2, 0x06, //
+        0xF4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
+      ]);
+
+      expect(
+        () => (ProtobufReader(
+          data,
+        )..readTag()).skipField(WireType.lengthDelimited),
+        throwsStateError,
+      );
+      expect(
+        () => (ProtobufReader(data)..readTag()).readBytes(),
+        throwsStateError,
+      );
+    });
+
+    test('refuses a length past the end of the data', () {
+      for (final length in [
+        [0x05],
+        [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F],
+      ]) {
+        final data = Uint8List.fromList([...length, 0x01]);
+
+        expect(
+          () => ProtobufReader(data).skipField(WireType.lengthDelimited),
+          throwsStateError,
+        );
+        expect(() => ProtobufReader(data).readBytes(), throwsStateError);
+      }
+    });
+
     test('readBool', () {
       final readerTrue = ProtobufReader(Uint8List.fromList([0x01]));
       expect(readerTrue.readBool(), isTrue);

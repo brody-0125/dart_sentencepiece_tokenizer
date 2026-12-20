@@ -118,14 +118,20 @@ class ProtobufReader {
     return bytes.getFloat64(0, Endian.little);
   }
 
-  Uint8List readBytes() {
+  /// Reads the length of a length-delimited field and checks that its data is
+  /// there. A 10-byte varint can decode to a negative [int].
+  int _readLength() {
     final length = readVarint();
-    if (_position + length > _data.length) {
+    if (length < 0 || length > remaining) {
       throw StateError(
-        'Unexpected end of data while reading bytes (need $length, have ${_data.length - _position})',
+        'Unexpected end of data while reading bytes (need $length, have $remaining)',
       );
     }
+    return length;
+  }
 
+  Uint8List readBytes() {
+    final length = _readLength();
     final bytes = Uint8List.sublistView(_data, _position, _position + length);
     _position += length;
 
@@ -151,7 +157,7 @@ class ProtobufReader {
       case WireType.fixed64:
         _position += 8;
       case WireType.lengthDelimited:
-        final length = readVarint();
+        final length = _readLength();
         _position += length;
       case WireType.startGroup:
         _skipGroup();
