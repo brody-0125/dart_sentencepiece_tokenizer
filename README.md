@@ -539,7 +539,23 @@ Download SentencePiece models from HuggingFace:
 - Binary protobuf (`.model` files from SentencePiece C++ library)
 - HuggingFace `tokenizer.json` (auto-detected since v1.3.1)
 
+### Native BPE user-defined symbols
+
+Both BPE implementations preserve the longest model-defined `USER_DEFINED`
+match. Native character mapping skips those literal spans. Whitespace
+normalization still applies to the whole input, and BPE matches symbols in
+the resulting normalized text. A piece containing a literal space therefore
+cannot match an escaped `▁` unless the vocabulary uses that spelling.
+Custom multi-character charsmap rules spanning a protected boundary are
+not applied across it. Runtime additions and Hugging Face added tokens
+keep their existing matching rules.
+
 ## Testing
+
+To run the EmbeddingGemma BPE regression, set `EMBEDDINGGEMMA_MODEL` to
+the [model](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai/example/assets/models/sentencepiece.model)
+and `EMBEDDINGGEMMA_CORPUS` to the [reference JSON](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai_embeddings/test/fixtures/eg1_sentencepiece_reference.json).
+Use the original file bytes. The test verifies both SHA-256 digests.
 
 ```bash
 # Run the default tests

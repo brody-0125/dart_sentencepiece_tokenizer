@@ -9,6 +9,9 @@ class SpVocabulary {
   Float32List _scores;
   Uint8List _types;
   final Trie _trie;
+  // Only original BPE pieces participate. Runtime additions also use type 4
+  // but follow the existing added-token pipeline.
+  final Trie? _userDefined;
   final Int16List? _byteToId;
 
   final int unkId;
@@ -32,6 +35,7 @@ class SpVocabulary {
     required Float32List scores,
     required Uint8List types,
     required Trie trie,
+    required Trie? userDefined,
     Int16List? byteToId,
     required this.unkId,
     required this.bosId,
@@ -46,6 +50,7 @@ class SpVocabulary {
        _scores = scores,
        _types = types,
        _trie = trie,
+       _userDefined = userDefined,
        _byteToId = byteToId;
 
   factory SpVocabulary.fromModel(SentencePieceModel model) {
@@ -59,6 +64,7 @@ class SpVocabulary {
     final scores = Float32List(size);
     final types = Uint8List(size);
     final trie = Trie();
+    Trie? userDefined;
 
     Int16List? byteToId;
     if (spec.byteFallback) {
@@ -79,6 +85,9 @@ class SpVocabulary {
 
       // Add to trie for prefix matching
       trie.insert(text, i);
+      if (spec.isBpe && piece.isUserDefined && text.isNotEmpty) {
+        (userDefined ??= Trie()).insert(text, i);
+      }
 
       // Track byte fallback tokens
       if (byteToId != null && piece.isByte) {
@@ -95,6 +104,7 @@ class SpVocabulary {
       scores: scores,
       types: types,
       trie: trie,
+      userDefined: userDefined,
       byteToId: byteToId,
       unkId: spec.unkId,
       bosId: spec.bosId,
@@ -110,6 +120,38 @@ class SpVocabulary {
   int get size => _idToPiece.length;
 
   Trie get trie => _trie;
+
+  Iterable<TrieMatch> userDefinedMatches(String text) sync* {
+    final trie = _userDefined;
+    if (trie == null) return;
+    var end = 0;
+    final runes = text.runes.iterator;
+    while (runes.moveNext()) {
+      if (runes.rawIndex < end) continue;
+      final match = trie.findLongestPrefix(text, runes.rawIndex);
+      if (match != null) {
+        yield match;
+        end = match.end;
+      }
+    }
+  }
+
+  /// Frozen pieces are never candidates for a merge in either direction.
+  List<int> tokenizeBpe(String text, List<int> Function(String) merge) {
+    if (_userDefined == null) return merge(text);
+    final ids = <int>[];
+    var start = 0;
+    for (final match in userDefinedMatches(text)) {
+      if (start < match.start) {
+        ids.addAll(merge(text.substring(start, match.start)));
+      }
+      ids.add(match.tokenId);
+      start = match.end;
+    }
+    if (start == 0) return merge(text);
+    if (start < text.length) ids.addAll(merge(text.substring(start)));
+    return ids;
+  }
 
   bool get hasByteFallback => _byteToId != null;
 
