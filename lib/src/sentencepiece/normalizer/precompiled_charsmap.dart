@@ -62,21 +62,45 @@ class PrecompiledCharsmap {
   /// Uses leftmost-longest matching via the DARTS trie.
   /// Characters not matched by the trie pass through unchanged.
   /// Invalid UTF-8 bytes are replaced with U+FFFD.
-  String normalize(String input) {
-    if (input.isEmpty || _array.isEmpty) return input;
+  String normalize(String input, {List<(int, int)?>? alignment}) {
+    if (input.isEmpty || _array.isEmpty) {
+      if (alignment != null) {
+        final length = input.runes.length;
+        for (var i = 0; i < length; i++) {
+          alignment.add((i, i + 1));
+        }
+      }
+      return input;
+    }
 
     final inputBytes = utf8.encode(input);
     final output = BytesBuilder(copy: false);
 
+    var source = 0;
     var pos = 0;
     while (pos < inputBytes.length) {
       final match = _longestPrefixMatch(inputBytes, pos);
 
       if (match != null) {
         final (matchLength, normalizedOffset) = match;
-        _appendNormalizedString(output, normalizedOffset);
+        final replacement = _normalizedString(normalizedOffset);
+        output.add(replacement);
+        if (alignment != null) {
+          final end = source + _runeCount(inputBytes, pos, pos + matchLength);
+          final count = _runeCount(replacement, 0, replacement.length);
+          // Keep deletions as source gaps until leading whitespace has
+          // been identified. Expansion boundaries stay at the source start.
+          for (var i = 0; i < count; i++) {
+            alignment.add((source, i == count - 1 ? end : source));
+          }
+          source = end;
+        }
         pos += matchLength;
       } else {
+        if (alignment != null) {
+          alignment.add((source, source + 1));
+          source++;
+        }
         // Unmatched characters pass through for lossless preservation
         final charLen = _utf8CharLength(inputBytes[pos]);
         if (charLen > 0 && pos + charLen <= inputBytes.length) {
@@ -128,15 +152,22 @@ class PrecompiledCharsmap {
     return longestLength > 0 ? (longestLength, longestValue) : null;
   }
 
-  /// Append the null-terminated normalized string at [offset] to [output].
-  void _appendNormalizedString(BytesBuilder output, int offset) {
+  // Count UTF-8 leading bytes in a complete sequence.
+  int _runeCount(Uint8List bytes, int start, int end) {
+    var count = 0;
+    for (var i = start; i < end; i++) {
+      if ((bytes[i] & 0xc0) != 0x80) count++;
+    }
+    return count;
+  }
+
+  Uint8List _normalizedString(int offset) {
+    if (offset >= _normalized.length) return Uint8List(0);
     var end = offset;
     while (end < _normalized.length && _normalized[end] != 0) {
       end++;
     }
-    if (end > offset) {
-      output.add(Uint8List.sublistView(_normalized, offset, end));
-    }
+    return Uint8List.sublistView(_normalized, offset, end);
   }
 
   // ---- DARTS double-array unit field accessors ----

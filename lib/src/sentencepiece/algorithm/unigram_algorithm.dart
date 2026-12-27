@@ -20,7 +20,16 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
   });
 
   @override
-  List<int> tokenize(String text) {
+  List<int> tokenize(String text) => _tokenize(text, null);
+
+  /// Return one normalized rune length per fused UNK, in token order.
+  (List<int>, List<int>) tokenizeWithUnknownLengths(String text) {
+    assert(fuseUnk && !byteFallback);
+    final lengths = <int>[];
+    return (_tokenize(text, lengths), lengths);
+  }
+
+  List<int> _tokenize(String text, List<int>? unknownLengths) {
     if (text.isEmpty) return [];
 
     final n = text.length;
@@ -58,16 +67,16 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
         }
       } else if (byteFallback && vocab.hasByteFallback) {
         // No matches, try byte fallback
-        final byteTokens = _encodeCharAsBytes(text, i);
+        final byteTokens = _scoreBytes(text, i);
         if (byteTokens != null) {
-          final (endPos, tokenIds, totalScore) = byteTokens;
+          final (endPos, totalScore) = byteTokens;
           final score = bestScore[i] + totalScore;
 
           if (score > bestScore[endPos]) {
             bestScore[endPos] = score;
             bestPrev[endPos] = i;
-            // Store first byte token, we'll handle multi-byte later
-            bestTokenId[endPos] = _encodeByteFallbackMarker(tokenIds);
+            // Reconstruct bytes only on the winning path.
+            bestTokenId[endPos] = -1;
           }
         }
       } else {
@@ -85,23 +94,21 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
 
     // Check if we reached the end
     if (bestScore[n] == double.negativeInfinity) {
-      // Couldn't tokenize, return UNK for each character
-      return _fuseUnknowns(_fallbackTokenize(text));
+      return _fallbackTokenize(text, unknownLengths);
     }
 
     // Backtrack to get tokens
-    return _fuseUnknowns(_backtrack(text, bestPrev, bestTokenId, n));
+    return _backtrack(text, bestPrev, bestTokenId, n, unknownLengths);
   }
 
   /// Encode a character at position as byte tokens.
-  /// Returns (endPosition, tokenIds, totalScore) or null if not possible.
-  (int, List<int>, double)? _encodeCharAsBytes(String text, int startIndex) {
+  /// Returns (endPosition, totalScore) or null if a byte is missing.
+  (int, double)? _scoreBytes(String text, int startIndex) {
     // Get the character at position (handle surrogate pairs)
     final charEnd = _getNextCharEnd(text, startIndex);
     final char = text.substring(startIndex, charEnd);
     final bytes = utf8.encode(char);
 
-    final tokenIds = <int>[];
     var totalScore = 0.0;
 
     for (final byte in bytes) {
@@ -109,11 +116,10 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
       if (tokenId == null) {
         return null;
       }
-      tokenIds.add(tokenId);
       totalScore += vocab.getScore(tokenId);
     }
 
-    return (charEnd, tokenIds, totalScore);
+    return (charEnd, totalScore);
   }
 
   /// Get the end index of the next character (handling surrogate pairs).
@@ -132,93 +138,87 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
     return start + 1;
   }
 
-  /// Encode byte fallback info into a negative marker.
-  /// We use negative values to indicate byte fallback tokens.
-  int _encodeByteFallbackMarker(List<int> tokenIds) {
-    // For simplicity, we mark byte fallback with a special negative value
-    // and reconstruct during backtracking
-    return -tokenIds.length - 1;
-  }
-
   /// Backtrack through the DP arrays to reconstruct the token sequence.
   List<int> _backtrack(
     String text,
     Int32List bestPrev,
     Int32List bestTokenId,
     int n,
+    List<int>? unknownLengths,
   ) {
-    final tokens = <int>[];
-    var pos = n;
-
-    while (pos > 0) {
-      final tokenId = bestTokenId[pos];
-      final prevPos = bestPrev[pos];
-
-      if (tokenId < 0) {
-        // The final reversal restores both piece order and UTF-8 byte order.
-        final char = text.substring(prevPos, pos);
-        final bytes = utf8.encode(char);
-        for (final byte in bytes.reversed) {
-          tokens.add(vocab.valueToByteToken(byte) ?? vocab.unkId);
-        }
-      } else {
-        tokens.add(tokenId);
-      }
-
-      pos = prevPos;
+    // Reuse the predecessor array as forward links on the winning path.
+    // Both paths now emit in input order without reversed token/width lists.
+    var next = n;
+    var pos = bestPrev[n];
+    while (pos >= 0) {
+      final prev = bestPrev[pos];
+      bestPrev[pos] = next;
+      next = pos;
+      pos = prev;
     }
 
-    return tokens.reversed.toList();
-  }
-
-  /// Fallback tokenization when Viterbi fails to reach the end.
-  List<int> _fallbackTokenize(String text) {
     final tokens = <int>[];
-
-    var i = 0;
-    while (i < text.length) {
-      final matches = vocab.findAllPrefixes(text, i);
-
-      if (matches.isNotEmpty) {
-        // Use the longest match
-        final best = matches.reduce((a, b) => a.end > b.end ? a : b);
-        tokens.add(best.tokenId);
-        i = best.end;
-      } else if (byteFallback && vocab.hasByteFallback) {
-        // Try byte fallback
-        final charEnd = _getNextCharEnd(text, i);
-        final char = text.substring(i, charEnd);
-        final bytes = utf8.encode(char);
-
-        for (final byte in bytes) {
-          final tokenId = vocab.valueToByteToken(byte);
-          if (tokenId != null) {
-            tokens.add(tokenId);
-          } else {
-            tokens.add(vocab.unkId);
-          }
-        }
-        i = charEnd;
-      } else {
-        // No match, emit UNK and advance one character
-        tokens.add(vocab.unkId);
-        i = _getNextCharEnd(text, i);
-      }
+    for (var start = 0; start < n; start = bestPrev[start]) {
+      final end = bestPrev[start];
+      _emit(tokens, unknownLengths, text, start, end, bestTokenId[end]);
     }
-
     return tokens;
   }
 
-  List<int> _fuseUnknowns(List<int> tokens) {
-    if (!fuseUnk || tokens.length < 2) return tokens;
-
-    final fused = <int>[];
-    var previousWasUnk = false;
-    for (final token in tokens) {
-      final isUnk = token == vocab.unkId;
-      if (!isUnk || !previousWasUnk) fused.add(token);
-      previousWasUnk = isUnk;
+  /// Fall back to longest prefixes when the scored path cannot reach the end.
+  List<int> _fallbackTokenize(String text, List<int>? unknownLengths) {
+    final tokens = <int>[];
+    var start = 0;
+    while (start < text.length) {
+      final best = vocab.findLongestPrefix(text, start);
+      final end = best?.end ?? _getNextCharEnd(text, start);
+      final id =
+          best?.tokenId ??
+          (byteFallback && vocab.hasByteFallback ? -1 : vocab.unkId);
+      _emit(tokens, unknownLengths, text, start, end, id);
+      start = end;
     }
-    return fused;
+    return tokens;
+  }
+
+  void _emit(
+    List<int> tokens,
+    List<int>? lengths,
+    String text,
+    int start,
+    int end,
+    int id,
+  ) {
+    if (id < 0) {
+      for (final byte in utf8.encode(text.substring(start, end))) {
+        _append(
+          tokens,
+          lengths,
+          vocab.valueToByteToken(byte) ?? vocab.unkId,
+          1,
+        );
+      }
+      return;
+    }
+    // A literal HF unknown label can span multiple runes. Ordinary unknowns
+    // consume one scalar, even when represented by a surrogate pair.
+    final width =
+        lengths != null &&
+            id == vocab.unkId &&
+            end > _getNextCharEnd(text, start)
+        ? text.substring(start, end).runes.length
+        : 1;
+    _append(tokens, lengths, id, width);
+  }
+
+  void _append(List<int> tokens, List<int>? lengths, int id, int width) {
+    if (fuseUnk && id == vocab.unkId) {
+      if (tokens.isNotEmpty && tokens.last == id) {
+        if (lengths != null) lengths.last += width;
+        return;
+      }
+      lengths?.add(width);
+    }
+    tokens.add(id);
   }
 }

@@ -339,24 +339,7 @@ class HuggingFaceTokenizerLoader {
   }
 
   static _HfMetadata _parseMetadata(Map<String, dynamic> data) {
-    final addedTokens = <SpAddedToken>[];
-    final rawAddedTokens = data['added_tokens'] as List?;
-    if (rawAddedTokens != null) {
-      for (final raw in rawAddedTokens) {
-        final entry = raw as Map<String, dynamic>;
-        addedTokens.add(
-          SpAddedToken(
-            id: entry['id'] as int,
-            content: entry['content'] as String,
-            special: entry['special'] as bool? ?? false,
-            singleWord: entry['single_word'] as bool? ?? false,
-            lstrip: entry['lstrip'] as bool? ?? false,
-            rstrip: entry['rstrip'] as bool? ?? false,
-            normalized: entry['normalized'] as bool? ?? true,
-          ),
-        );
-      }
-    }
+    final addedTokens = SpAddedToken.parseList(data['added_tokens']);
 
     // Identify special tokens from added_tokens.
     int unkId = 0;

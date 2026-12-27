@@ -14,6 +14,7 @@ class SpVocabulary {
   final Trie? _userDefined;
   final Int16List? _byteToId;
 
+  final bool nativeUnigram;
   final int unkId;
   int bosId;
   int eosId;
@@ -37,6 +38,7 @@ class SpVocabulary {
     required Trie trie,
     required Trie? userDefined,
     Int16List? byteToId,
+    required this.nativeUnigram,
     required this.unkId,
     required this.bosId,
     required this.eosId,
@@ -56,6 +58,7 @@ class SpVocabulary {
   factory SpVocabulary.fromModel(SentencePieceModel model) {
     final pieces = model.pieces;
     final spec = model.trainerSpec;
+    final nativeUnigram = spec.isUnigram && spec.nativeUnigram;
     final size = pieces.length;
 
     final pieceToId = <String, int>{};
@@ -83,8 +86,11 @@ class SpVocabulary {
       scores[i] = piece.score;
       types[i] = piece.type.value;
 
-      // Add to trie for prefix matching
-      trie.insert(text, i);
+      // Keep all lookups bijective, but never consume reserved labels
+      // as ordinary text in native SentencePiece Unigram.
+      if (!nativeUnigram || !(piece.isUnknown || piece.isControl)) {
+        trie.insert(text, i);
+      }
       if (spec.isBpe && piece.isUserDefined && text.isNotEmpty) {
         (userDefined ??= Trie()).insert(text, i);
       }
@@ -106,6 +112,7 @@ class SpVocabulary {
       trie: trie,
       userDefined: userDefined,
       byteToId: byteToId,
+      nativeUnigram: nativeUnigram,
       unkId: spec.unkId,
       bosId: spec.bosId,
       eosId: spec.eosId,

@@ -99,6 +99,47 @@ class SpAddedToken {
   final bool rstrip;
   final bool normalized;
 
+  static List<SpAddedToken> parseList(Object? rawTokens) {
+    final addedTokens = <SpAddedToken>[];
+    if (rawTokens != null) {
+      if (rawTokens is! List) {
+        throw const FormatException('Invalid added_tokens');
+      }
+      for (final raw in rawTokens) {
+        if (raw is! Map<String, dynamic> ||
+            raw['id'] is! int ||
+            raw['content'] is! String) {
+          throw const FormatException('Invalid added token rule');
+        }
+        for (final key in const [
+          'special',
+          'single_word',
+          'lstrip',
+          'rstrip',
+          'normalized',
+        ]) {
+          if (raw[key] != null && raw[key] is! bool) {
+            throw FormatException('Invalid added token flag: $key');
+          }
+        }
+        final entry = raw;
+        addedTokens.add(
+          SpAddedToken(
+            id: entry['id'] as int,
+            content: entry['content'] as String,
+            special: entry['special'] as bool? ?? false,
+            singleWord: entry['single_word'] as bool? ?? false,
+            lstrip: entry['lstrip'] as bool? ?? false,
+            rstrip: entry['rstrip'] as bool? ?? false,
+            normalized: entry['normalized'] as bool? ?? true,
+          ),
+        );
+      }
+    }
+
+    return addedTokens;
+  }
+
   const SpAddedToken({
     required this.id,
     required this.content,
@@ -124,6 +165,9 @@ class SentencePieceTokenizer {
   final ModelType modelType;
   final PreTokenizerSpec? _preTokenizer;
   final List<SpAddedToken> _addedTokens;
+
+  /// Explicit match rules from the source tokenizer, in priority order.
+  List<SpAddedToken> get addedTokenRules => _addedTokens;
 
   /// Access normalizer for serialization.
   SpNormalizer get normalizer => _normalizer;
@@ -189,6 +233,7 @@ class SentencePieceTokenizer {
     final vocab = SpVocabulary.fromModel(model);
     final normalizer = SpNormalizer.fromSpec(
       model.normalizerSpec,
+      nativeUnigram: vocab.nativeUnigram,
       userDefinedMatches: vocab.userDefinedMatches,
     );
     final algorithm = _createAlgorithm(model, vocab);
@@ -1040,12 +1085,21 @@ class SentencePieceTokenizer {
   }
 
   List<_TokenizedPiece> _tokenizeWithoutAddedTokens(String original) {
-    final normalized = _normalizer.normalize(original);
-    final chunks = _buildPipelineChunks(original, normalized);
+    final chunks = _buildPipelineChunks(original);
     final result = <_TokenizedPiece>[];
 
     for (final chunk in chunks) {
-      final ids = _algorithm.tokenize(chunk.text);
+      final algorithm = _algorithm;
+      final List<int> ids;
+      List<int>? lengths;
+      if (algorithm is UnigramAlgorithm &&
+          algorithm.fuseUnk &&
+          !algorithm.byteFallback) {
+        (ids, lengths) = algorithm.tokenizeWithUnknownLengths(chunk.text);
+      } else {
+        ids = algorithm.tokenize(chunk.text);
+      }
+      var unknownIndex = 0;
       final chars = chunk.text.runes.toList();
       var cursor = 0;
       var remainingBytes = 0;
@@ -1054,7 +1108,9 @@ class SentencePieceTokenizer {
         var start = cursor;
         final fallback =
             vocab.hasByteFallback && (vocab.isByteToken(id) || vocab.isUnk(id));
-        if (remainingBytes > 0 && fallback) {
+        if (lengths != null && vocab.isUnk(id)) {
+          cursor += lengths[unknownIndex++];
+        } else if (remainingBytes > 0 && fallback) {
           start = cursor - 1;
           remainingBytes--;
         } else {
@@ -1221,11 +1277,17 @@ class SentencePieceTokenizer {
         rune > 0x7F && !_isWhitespaceRune(rune);
   }
 
-  List<_PipelineChunk> _buildPipelineChunks(
-    String original,
-    String normalized,
-  ) {
+  List<_PipelineChunk> _buildPipelineChunks(String original) {
     final spec = _preTokenizer;
+    if (_algorithm is UnigramAlgorithm &&
+        spec == null &&
+        _normalizer.operations.isEmpty) {
+      final (text, alignment) = _normalizer.normalizeUnigramWithAlignment(
+        original,
+      );
+      return [_PipelineChunk(text: text, alignment: alignment, wordId: null)];
+    }
+    final normalized = _normalizer.normalize(original);
     final chars = normalized.runes.toList();
     final source = _alignNormalizedText(original, normalized, chars);
     if (spec == null) {
@@ -1451,24 +1513,18 @@ class SentencePieceTokenizer {
     required int leadingMarkerLength,
     required bool includeLeadingMarker,
   }) {
-    final spans = <(int, int)>[];
+    // A fused unknown can cover the entire input. Keep only the bounds.
+    int? first;
+    var last = 0;
     for (var i = start; i < end && i < alignment.length; i++) {
       if (!includeLeadingMarker && i < leadingMarkerLength) continue;
       final span = alignment[i];
-      if (span != null) {
-        if (includeLeadingMarker && i < leadingMarkerLength) {
-          spans.add((span.$2 - 1, span.$2));
-        } else {
-          spans.add(span);
-        }
-      }
+      if (span == null) continue;
+      final left = i < leadingMarkerLength ? span.$2 - 1 : span.$1;
+      if (first == null || left < first) first = left;
+      if (span.$2 > last) last = span.$2;
     }
-    if (spans.isNotEmpty) {
-      return (
-        spans.map((span) => span.$1).reduce((a, b) => a < b ? a : b),
-        spans.map((span) => span.$2).reduce((a, b) => a > b ? a : b),
-      );
-    }
+    if (first != null) return (first, last);
     if (start < end && leadingMarkerLength > 0 && start == 0) {
       return (0, 1);
     }
@@ -1561,6 +1617,7 @@ class _SerializableModelData {
   final String eosPiece;
   final String padPiece;
   final bool byteFallback;
+  final bool nativeUnigram;
   final bool fuseUnk;
   final ModelType modelType;
   final bool addDummyPrefix;
@@ -1592,6 +1649,7 @@ class _SerializableModelData {
     required this.eosPiece,
     required this.padPiece,
     required this.byteFallback,
+    required this.nativeUnigram,
     required this.fuseUnk,
     required this.modelType,
     required this.addDummyPrefix,
@@ -1621,7 +1679,8 @@ class _SerializableModelData {
         final type = tokenizer.vocab.getType(i);
         // A worker reconstructs the model from this list. Runtime additions
         // must not become native frozen symbols during that reconstruction.
-        if (type == PieceType.userDefined &&
+        if ((type == PieceType.userDefined ||
+                (tokenizer.vocab.nativeUnigram && type == PieceType.control)) &&
             tokenizer.vocab.isAddedTokenId(i)) {
           return PieceType.normal.value;
         }
@@ -1636,6 +1695,7 @@ class _SerializableModelData {
       eosPiece: tokenizer.vocab.eosPiece,
       padPiece: tokenizer.vocab.padPiece,
       byteFallback: tokenizer.vocab.hasByteFallback,
+      nativeUnigram: tokenizer.vocab.nativeUnigram,
       fuseUnk: tokenizer.fuseUnknownTokens,
       modelType: tokenizer.modelType,
       addDummyPrefix: tokenizer._normalizer.addDummyPrefix,
@@ -1720,6 +1780,7 @@ class _SerializableModelData {
         eosPiece: eosPiece,
         padPiece: padPiece,
         byteFallback: byteFallback,
+        nativeUnigram: nativeUnigram,
         fuseUnk: fuseUnk,
       ),
       normalizerSpec: NormalizerSpec(

@@ -68,3 +68,9 @@ jobs:
           curl -fsSL --retry 3 "$FIXTURE_ROOT/flutter_edge_ai/example/assets/models/sentencepiece.model" -o "$EMBEDDINGGEMMA_MODEL"
           curl -fsSL --retry 3 "$FIXTURE_ROOT/flutter_edge_ai_embeddings/test/fixtures/eg1_sentencepiece_reference.json" -o "$EMBEDDINGGEMMA_CORPUS"
           dart test -j 1 test/protobuf_string_test.dart test/user_defined_bpe_test.dart
+      - name: Verify pinned T5 Unigram IDs and source offsets
+        env:
+          T5_SPIECE_MODEL: ${{ runner.temp }}/t5_spiece.model
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/Aaalice233/Aaalice_NAI_Launcher/599f78642c42e3b16e33c5d84988efd459d4e25d/assets/data/tokenizers/t5_spiece.model" -o "$T5_SPIECE_MODEL"
+          dart test test/native_unigram_unknown_test.dart

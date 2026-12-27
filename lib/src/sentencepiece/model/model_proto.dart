@@ -81,6 +81,10 @@ class TrainerSpec {
   final bool byteFallback;
   final bool fuseUnk;
 
+  /// Native Unigram reserves UNKNOWN and CONTROL for output and lookup.
+  /// HF and older snapshots allow these labels in ordinary input.
+  final bool nativeUnigram;
+
   const TrainerSpec({
     this.modelType = ModelType.unigram,
     this.vocabSize = 8000,
@@ -95,6 +99,7 @@ class TrainerSpec {
     this.padPiece = '<pad>',
     this.byteFallback = false,
     this.fuseUnk = false,
+    this.nativeUnigram = false,
   });
 
   bool get isUnigram => modelType == ModelType.unigram;

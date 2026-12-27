@@ -308,6 +308,18 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - Byte fallback from decoder configuration
 - Added tokens beyond base vocabulary
 
+Native Unigram models loaded from SentencePiece protobuf reserve UNKNOWN and
+CONTROL labels for ID lookup and special-token insertion. Adjacent unknown
+characters share one source span unless byte fallback is enabled. With
+`add_dummy_prefix` enabled, native Unigram adds a prefix even when leading
+spaces are preserved. When both `remove_extra_whitespaces` and
+`escape_whitespaces` are enabled, it also trims trailing literal `▁` markers.
+
+Hugging Face Unigram keeps vocabulary labels matchable and honors explicit `added_tokens`
+boundaries. This library also honors an explicit `fuse_unk: false` for backwards
+compatibility, even though Hugging Face tokenizers 0.23.3 ignores that setting
+for Unigram.
+
 As of 1.4.2, `Metaspace` replaces only literal spaces (`U+0020`) after
 normalization. It preserves markers for repeated and trailing spaces. Tabs,
 newlines, and non-breaking spaces stay literal unless the normalizer converts
@@ -549,6 +561,11 @@ cannot match an escaped `▁` unless the vocabulary uses that spelling.
 Custom multi-character charsmap rules spanning a protected boundary are
 not applied across it. Runtime additions and Hugging Face added tokens
 keep their existing matching rules.
+
+New JSON snapshots preserve native Unigram matching with `native_unigram`
+and explicit Hugging Face matching rules with `added_tokens`. Snapshots
+without these fields retain legacy behavior. Reload the original model to
+recover missing provenance or matching rules.
 
 New JSON snapshots record runtime additions in `vocab.added_ids`. Older
 snapshots do not distinguish them from native type 4 pieces. When loading
