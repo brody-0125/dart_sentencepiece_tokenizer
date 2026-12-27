@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.2] - 2026-12-27
+
+### Fixed
+
+- Hugging Face `Metaspace` now replaces only literal spaces (`U+0020`) after
+  normalization and preserves repeated and trailing space markers. Token IDs
+  may change for these inputs and for tabs, newlines, and non-breaking spaces (#42).
+- Byte fallback tokens for the same Unicode code point now share its source
+  span. Subsequent tokens and individual spaces retain their offsets in
+  `Metaspace` and `WhitespaceSplit` pipelines (#56).
+- The binary `.model` reader now rejects negative or out-of-bounds field
+  lengths, mismatched or unmatched group tags, and groups nested more than
+  100 levels deep (#43, #44, #51, #53).
+
+### Changed
+
+- Extended CI coverage through Dart 3.14.5. The minimum SDK remains 3.10.7 (#47).
+
 ## [1.4.1] - 2026-09-06
 
 ### Changed

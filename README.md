@@ -25,13 +25,16 @@ A lightweight, pure Dart implementation of SentencePiece tokenizer. Supports BPE
 - **HuggingFace Compatible** - JSON serialization, dynamic token addition, tokenize() API
 - **HuggingFace tokenizer.json** - Load SentencePiece BPE/Unigram tokenizers, including Precompiled normalizers, Metaspace pipelines, and Gemma-compatible `Split` metadata
 - **CI/CD** - GitHub Actions with format check, lint, multi-version testing, and pinned Hugging Face fixture coverage
-- **Well Tested** - 364+ tests, plus 38 opt-in Hugging Face network fixture cases
+- **Well Tested** - 421 tests by default, plus an optional MiniLM check and 38 Hugging Face network fixture cases
 
 ## Installation
 
+Requires Dart SDK `>=3.10.7 <4.0.0`. CI tests Dart 3.10 through
+3.14 and the latest stable SDK.
+
 ```yaml
 dependencies:
-  dart_sentencepiece_tokenizer: ^1.4.1
+  dart_sentencepiece_tokenizer: ^1.4.2
 ```
 
 ## Quick Start
@@ -167,6 +170,10 @@ final (truncA, truncB) = Encoding.truncatePair(
 
 ### Offset Mapping
 
+Offsets are half-open ranges `[start, end)` in Unicode code points (Dart
+`runes`). For example, if `😀` in `a😀b` falls back to four UTF-8 byte tokens,
+all four have the span `(1, 2)` and `b` starts at position 2.
+
 ```dart
 final encoding = tokenizer.encode('Hello world');
 
@@ -259,7 +266,7 @@ final loadedSync = TokenizerJsonLoader.fromJsonFileSync('tokenizer.json');
 final fromString = TokenizerJsonLoader.fromJsonString(jsonString);
 ```
 
-### HuggingFace tokenizer.json Loading (v1.3.1+, expanded in v1.4.0 and v1.4.1)
+### HuggingFace tokenizer.json Loading
 
 Load SentencePiece-based tokenizers directly from HuggingFace `tokenizer.json` format, including multilingual models such as XLM-R and MiniLM that distribute their normalizer, pre-tokenizer, and post-processor configuration in JSON.
 
@@ -300,6 +307,11 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - Unigram consecutive unknown-token fusion (`fuse_unk`)
 - Byte fallback from decoder configuration
 - Added tokens beyond base vocabulary
+
+As of 1.4.2, `Metaspace` replaces only literal spaces (`U+0020`) after
+normalization. It preserves markers for repeated and trailing spaces. Tabs,
+newlines, and non-breaking spaces stay literal unless the normalizer converts
+them first.
 
 Malformed required precompiled data and unsupported required pipeline components,
 including non-equivalent `Split` configurations, fail explicitly instead of
@@ -525,12 +537,14 @@ Download SentencePiece models from HuggingFace:
 
 **Supported formats:**
 - Binary protobuf (`.model` files from SentencePiece C++ library)
-- HuggingFace `tokenizer.json` (auto-detected, v1.3.1+; expanded in v1.4.0 and v1.4.1)
+- HuggingFace `tokenizer.json` (auto-detected since v1.3.1)
 
 ## Testing
 
 ```bash
-# Run all local tests (364+ tests; network fixtures are opt-in)
+# Run the default tests
+# Optionally set MINILM_TOKENIZER_JSON to the path of the multilingual
+# MiniLM tokenizer.json to include the offline model check.
 dart test
 
 # Run specific test file
