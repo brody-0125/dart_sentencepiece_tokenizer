@@ -36,13 +36,17 @@ class SpNormalizer {
     NormalizerSpec spec, {
     bool nativeUnigram = false,
     Iterable<TrieMatch> Function(String)? userDefinedMatches,
+    TrieMatch? Function(String, int)? unigramPrefix,
   }) {
     PrecompiledCharsmap? charsmap;
     final charsmapBytes = spec.operations.isEmpty
         ? spec.precompiledCharsmap
         : null;
     if (charsmapBytes != null && charsmapBytes.isNotEmpty) {
-      charsmap = PrecompiledCharsmap.fromBytes(charsmapBytes);
+      charsmap = PrecompiledCharsmap.fromBytes(
+        charsmapBytes,
+        userDefinedPrefix: unigramPrefix,
+      );
     }
     final normalizer = SpNormalizer(
       addDummyPrefix: spec.addDummyPrefix,
@@ -139,13 +143,9 @@ class SpNormalizer {
 
     // Step 1: Apply precompiled charsmap normalization (NFKC-like)
     if (_charsmap case final charsmap?) {
-      // Protect native user-defined symbols from character substitutions.
-      // Apply whitespace rules and dummy prefix once to the whole string.
-      // Only BPE uses frozen symbols. Unigram alignment covers the entire
-      // input in one pass through the charsmap.
-      final matches = alignment == null
-          ? _userDefinedMatches?.call(text)
-          : null;
+      // BPE freezes whole segments. Native Unigram instead checks for a
+      // protected prefix only at the current position in the charsmap.
+      final matches = _userDefinedMatches?.call(text);
       var start = 0;
       final buffer = StringBuffer();
       for (final match in matches ?? const <TrieMatch>[]) {

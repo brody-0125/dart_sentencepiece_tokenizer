@@ -161,6 +161,51 @@ void main() {
     expect(e.ids, [3, 0, 4, 6]);
     expect(e.offsets, [(0, 0), (0, 2), (2, 8), (8, 10)]);
   });
+  test('native user-defined pieces separate unknowns before mapping', () async {
+    final t = SentencePieceTokenizer.fromModel(
+      SentencePieceModel(
+        pieces: [
+          const SentencePiece(piece: '<unk>', type: PieceType.unknown),
+          const SentencePiece(piece: '▁'),
+          const SentencePiece(piece: 'a'),
+          for (final token in ['Ｘ', 'ＸＹ', '😀㍿', '\u030a'])
+            SentencePiece(piece: token, type: PieceType.userDefined),
+        ],
+        trainerSpec: const TrainerSpec(nativeUnigram: true, fuseUnk: true),
+        normalizerSpec: NormalizerSpec(
+          precompiledCharsmap: buildPrecompiledCharsmapBlob({
+            'Ｘ': 'X',
+            'Ｙ': 'Y',
+            '㍿': '株式会社',
+            'A\u030a': 'Å',
+            'Ａ': 'a',
+            '!': '',
+          }),
+        ),
+      ),
+    );
+    // Runtime additions are still normalized like ordinary input.
+    t.addTokens(['Ａ']);
+    const input = '中ＸＹ😀😀㍿!Ａ';
+    for (final m in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+      expect(m.normalizer.normalize(input), '▁中ＸＹ😀😀㍿a');
+      // The charsmap can consume a combining mark from an earlier position.
+      expect(m.normalizer.normalize('中A\u030a😀'), '▁中Å😀');
+      expect(m.encode('中A\u030a😀', addSpecialTokens: false).ids, [1, 0]);
+      expect(m.encode('中\u030a😀', addSpecialTokens: false).ids, [1, 0, 6, 0]);
+      for (final e in [
+        m.encode(input, addSpecialTokens: false),
+        ...await m.encodeBatchParallel(
+          List.filled(8, input),
+          numWorkers: 2,
+          addSpecialTokens: false,
+        ),
+      ]) {
+        expect(e.ids, [1, 0, 4, 0, 5, 2]);
+        expect(e.offsets, [(0, 0), (0, 1), (1, 3), (3, 4), (4, 7), (7, 8)]);
+      }
+    }
+  });
   test('HF Unigram keeps literal byte labels and per-character byte spans', () {
     // Hugging Face tokenizers 0.23.3 with the matching ByteFallback decoder.
     final t = HuggingFaceTokenizerLoader.fromJsonString(

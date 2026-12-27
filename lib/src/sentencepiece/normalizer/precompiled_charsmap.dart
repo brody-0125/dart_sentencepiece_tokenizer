@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../trie.dart';
 import '../literal_utf8.dart';
 
 /// Decoder for SentencePiece's precompiled character normalization map.
@@ -17,10 +18,15 @@ class PrecompiledCharsmap {
   final Uint32List _array;
   final Uint8List _normalized;
 
-  PrecompiledCharsmap._(this._array, this._normalized);
+  final TrieMatch? Function(String, int)? _userDefinedPrefix;
+
+  PrecompiledCharsmap._(this._array, this._normalized, this._userDefinedPrefix);
 
   /// Parse a precompiled charsmap from its binary representation.
-  factory PrecompiledCharsmap.fromBytes(Uint8List data) {
+  factory PrecompiledCharsmap.fromBytes(
+    Uint8List data, {
+    TrieMatch? Function(String, int)? userDefinedPrefix,
+  }) {
     if (data.length < 4) {
       throw FormatException(
         'Precompiled charsmap too short: ${data.length} bytes',
@@ -54,7 +60,7 @@ class PrecompiledCharsmap {
     // model file data can be garbage-collected.
     final normalized = data.sublist(4 + trieBlobSize);
 
-    return PrecompiledCharsmap._(array, normalized);
+    return PrecompiledCharsmap._(array, normalized, userDefinedPrefix);
   }
 
   /// Apply the precompiled charsmap normalization to [input].
@@ -78,22 +84,33 @@ class PrecompiledCharsmap {
 
     var source = 0;
     var pos = 0;
+    var utf16 = 0;
     while (pos < inputBytes.length) {
-      final match = _longestPrefixMatch(inputBytes, pos);
-
+      final match = _longestPrefixMatch(
+        inputBytes,
+        pos,
+        _userDefinedPrefix?.call(input, utf16),
+      );
       if (match != null) {
-        final (matchLength, normalizedOffset) = match;
-        final replacement = _normalizedString(normalizedOffset);
+        final (matchLength, replacement) = match;
         output.add(replacement);
+        final start = source;
+        if (alignment != null || _userDefinedPrefix != null) {
+          // One trie indexes UTF-16, the other UTF-8. Alignment uses runes.
+          for (var i = pos; i < pos + matchLength; i++) {
+            final byte = inputBytes[i];
+            if ((byte & 0xc0) == 0x80) continue;
+            source++;
+            utf16 += byte >= 0xf0 ? 2 : 1;
+          }
+        }
         if (alignment != null) {
-          final end = source + _runeCount(inputBytes, pos, pos + matchLength);
-          final count = _runeCount(replacement, 0, replacement.length);
+          final count = _runeCount(replacement);
           // Keep deletions as source gaps until leading whitespace has
           // been identified. Expansion boundaries stay at the source start.
           for (var i = 0; i < count; i++) {
-            alignment.add((source, i == count - 1 ? end : source));
+            alignment.add((start, i == count - 1 ? source : start));
           }
-          source = end;
         }
         pos += matchLength;
       } else {
@@ -103,6 +120,7 @@ class PrecompiledCharsmap {
         }
         // Unmatched characters pass through for lossless preservation
         final charLen = _utf8CharLength(inputBytes[pos]);
+        utf16 += charLen == 4 ? 2 : 1;
         if (charLen > 0 && pos + charLen <= inputBytes.length) {
           for (var i = 0; i < charLen; i++) {
             output.addByte(inputBytes[pos + i]);
@@ -121,8 +139,18 @@ class PrecompiledCharsmap {
 
   /// Find the longest prefix match starting at [start] in [input].
   ///
-  /// Returns (matchLength, normalizedStringOffset) or null if no match.
-  (int, int)? _longestPrefixMatch(Uint8List input, int start) {
+  /// Returns the consumed byte length and the replacement bytes.
+  (int, Uint8List)? _longestPrefixMatch(
+    Uint8List input,
+    int start,
+    TrieMatch? symbol,
+  ) {
+    // Protect a symbol only at the current cursor. A charsmap rule starting
+    // earlier can already have consumed part of it (e.g. a combining mark).
+    if (symbol != null) {
+      final bytes = utf8.encode(symbol.token);
+      return (bytes.length, bytes);
+    }
     final arrayLen = _array.length;
     var nodePos = 0;
     var unit = _array[0];
@@ -149,14 +177,16 @@ class PrecompiledCharsmap {
       }
     }
 
-    return longestLength > 0 ? (longestLength, longestValue) : null;
+    return longestLength > 0
+        ? (longestLength, _normalizedString(longestValue))
+        : null;
   }
 
   // Count UTF-8 leading bytes in a complete sequence.
-  int _runeCount(Uint8List bytes, int start, int end) {
+  int _runeCount(Uint8List bytes) {
     var count = 0;
-    for (var i = start; i < end; i++) {
-      if ((bytes[i] & 0xc0) != 0x80) count++;
+    for (final byte in bytes) {
+      if ((byte & 0xc0) != 0x80) count++;
     }
     return count;
   }

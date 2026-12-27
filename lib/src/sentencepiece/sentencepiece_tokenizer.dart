@@ -234,7 +234,8 @@ class SentencePieceTokenizer {
     final normalizer = SpNormalizer.fromSpec(
       model.normalizerSpec,
       nativeUnigram: vocab.nativeUnigram,
-      userDefinedMatches: vocab.userDefinedMatches,
+      userDefinedMatches: vocab.nativeUnigram ? null : vocab.userDefinedMatches,
+      unigramPrefix: vocab.unigramPrefix,
     );
     final algorithm = _createAlgorithm(model, vocab);
 

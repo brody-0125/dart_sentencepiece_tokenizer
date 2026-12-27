@@ -9,7 +9,7 @@ class SpVocabulary {
   Float32List _scores;
   Uint8List _types;
   final Trie _trie;
-  // Only original BPE pieces participate. Runtime additions also use type 4
+  // Only model-defined symbols participate. Runtime additions also use type 4
   // but follow the existing added-token pipeline.
   final Trie? _userDefined;
   final Int32List? _byteToId;
@@ -90,7 +90,9 @@ class SpVocabulary {
       if (!nativeUnigram || piece.isNormal || piece.isUserDefined) {
         trie.insert(text, i);
       }
-      if (spec.isBpe && piece.isUserDefined && text.isNotEmpty) {
+      if ((spec.isBpe || nativeUnigram) &&
+          piece.isUserDefined &&
+          text.isNotEmpty) {
         (userDefined ??= Trie()).insert(text, i);
       }
 
@@ -126,6 +128,10 @@ class SpVocabulary {
   int get size => _idToPiece.length;
 
   Trie get trie => _trie;
+
+  /// Only native Unigram checks symbols at each charsmap input position.
+  TrieMatch? Function(String, int)? get unigramPrefix =>
+      nativeUnigram ? _userDefined?.findLongestPrefix : null;
 
   Iterable<TrieMatch> userDefinedMatches(String text) sync* {
     final trie = _userDefined;
