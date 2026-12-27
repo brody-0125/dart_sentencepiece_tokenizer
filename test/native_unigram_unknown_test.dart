@@ -10,7 +10,11 @@ import 'precompiled_charsmap_builder.dart';
 
 List<int> _field(int tag, List<int> data) => [tag, data.length, ...data];
 
-SentencePieceTokenizer _native({bool spec = true, bool bytes = false}) {
+SentencePieceTokenizer _native({
+  bool spec = true,
+  bool bytes = false,
+  int byteStart = 6,
+}) {
   final words = [
     '<unk>',
     '<s>',
@@ -18,6 +22,8 @@ SentencePieceTokenizer _native({bool spec = true, bool bytes = false}) {
     '▁',
     'a',
     'b',
+    if (bytes)
+      for (var id = 6; id < byteStart; id++) 'word$id',
     if (bytes)
       for (var i = 0; i < 256; i++)
         '<0x${i.toRadixString(16).toUpperCase().padLeft(2, '0')}>',
@@ -31,7 +37,7 @@ SentencePieceTokenizer _native({bool spec = true, bool bytes = false}) {
             ? 2
             : id < 3
             ? 3
-            : id >= 6
+            : id >= byteStart
             ? 6
             : 1,
       ]),
@@ -88,6 +94,25 @@ void main() {
       ...List.filled(4, (1, 2)),
       (2, 3),
     ]);
+  });
+  test('byte fallback preserves vocabulary IDs across 16-bit boundaries', () {
+    // The fallback table stores vocabulary IDs, not the byte values.
+    for (final start in [32766, 65534]) {
+      final t = _native(bytes: true, byteStart: start);
+      for (var value = 0; value < 256; value++) {
+        expect(t.vocab.valueToByteToken(value), start + value);
+      }
+      const text = 'a中😀b';
+      final result = t.encode(text, addSpecialTokens: false);
+      expect(result.ids, [
+        3,
+        4,
+        for (final b in utf8.encode('中😀')) start + b,
+        5,
+      ]);
+      expect(t.decode(result.ids), text);
+      expect(result.offsets.last, (3, 4));
+    }
   });
   test('native BYTE labels are lookup keys, never input pieces', () {
     final native = _native(bytes: true);

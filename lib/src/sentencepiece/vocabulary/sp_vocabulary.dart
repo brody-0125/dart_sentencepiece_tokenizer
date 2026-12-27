@@ -12,7 +12,7 @@ class SpVocabulary {
   // Only original BPE pieces participate. Runtime additions also use type 4
   // but follow the existing added-token pipeline.
   final Trie? _userDefined;
-  final Int16List? _byteToId;
+  final Int32List? _byteToId;
 
   final bool nativeUnigram;
   final int unkId;
@@ -37,7 +37,7 @@ class SpVocabulary {
     required Uint8List types,
     required Trie trie,
     required Trie? userDefined,
-    Int16List? byteToId,
+    Int32List? byteToId,
     required this.nativeUnigram,
     required this.unkId,
     required this.bosId,
@@ -69,13 +69,11 @@ class SpVocabulary {
     final trie = Trie();
     Trie? userDefined;
 
-    Int16List? byteToId;
-    if (spec.byteFallback) {
-      byteToId = Int16List(256);
-      for (var i = 0; i < 256; i++) {
-        byteToId[i] = -1;
-      }
-    }
+    // Match the Viterbi ID width. Only the index is a byte; the value
+    // can be any vocabulary ID, with -1 reserved for a missing byte.
+    final byteToId = spec.byteFallback
+        ? (Int32List(256)..fillRange(0, 256, -1))
+        : null;
 
     for (var i = 0; i < size; i++) {
       final piece = pieces[i];
