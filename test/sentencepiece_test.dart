@@ -497,6 +497,19 @@ void main() {
     const invalidGroups = {
       'a mismatched outer group': [startGroup, innerEnd],
       'a mismatched inner group': [startGroup, innerStart, endGroup, endGroup],
+      // Ignoring the mismatch would leave a valid sequence of closing tags.
+      'a mismatched outer group end followed by the correct end': [
+        startGroup,
+        innerEnd,
+        endGroup,
+      ],
+      'a mismatched inner group end followed by the correct ends': [
+        startGroup,
+        innerStart,
+        endGroup,
+        innerEnd,
+        endGroup,
+      ],
       'groups closed out of order': [
         startGroup,
         innerStart,
