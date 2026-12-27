@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 import 'package:test/test.dart';
+
+import 'precompiled_charsmap_builder.dart';
 
 /// A Gemma-style `tokenizer.json`: `Replace ' ' -> '▁'` as the normalizer,
 /// `Metaspace(split: true)` as the pre-tokenizer, byte-fallback BPE.
@@ -94,6 +98,152 @@ const _golden = <(String, List<int>)>[
 ];
 
 void main() {
+  group('Metaspace source offsets (#45)', () {
+    final model = _miniMetaspaceBpe();
+    model['model']['vocab'].addAll({
+      '<0xC3>': 16, '<0xA9>': 17, // é
+      '<0xF0>': 18, '<0x9F>': 19, '<0x98>': 20, // 😀 ends in 0x80
+    });
+    final tokenizer = HuggingFaceTokenizerLoader.fromMap(model);
+
+    test('adjacent fallback runs keep their own spans and the suffix', () {
+      const samples = ['\t', '\n', 'é', '\u00a0', '\u3000', '😀'];
+      for (final left in samples) {
+        for (final right in samples) {
+          final text = 'a$left${right}b';
+          final e = tokenizer.encode(text, addSpecialTokens: false);
+          final expected = [
+            (0, 1),
+            for (final _ in utf8.encode(left)) (1, 2),
+            for (final _ in utf8.encode(right)) (2, 3),
+            (3, 4),
+          ];
+          expect(e.offsets, expected, reason: text.runes.toList().toString());
+          expect(e.ids.last, 6);
+          expect(e.wordIds, List.filled(expected.length, 0));
+        }
+      }
+    });
+
+    test('fallback after a special token uses original rune positions', () {
+      final e = tokenizer.encode('😀<eos>éb', addSpecialTokens: false);
+      expect(e.ids, [4, 18, 19, 20, 15, 1, 4, 16, 17, 6]);
+      expect(e.offsets, [
+        (0, 1),
+        (0, 1),
+        (0, 1),
+        (0, 1),
+        (0, 1),
+        (1, 6),
+        (6, 7),
+        (6, 7),
+        (6, 7),
+        (7, 8),
+      ]);
+    });
+
+    test('a missing fallback byte shares the source span with its lead', () {
+      final json = _miniMetaspaceBpe();
+      json['model']['vocab']['<0xC3>'] = 16; // No 0xA9 for é.
+      final partial = HuggingFaceTokenizerLoader.fromMap(json);
+      final e = partial.encode('aéb', addSpecialTokens: false);
+      expect(e.ids, [7, 16, 3, 6]);
+      expect(e.offsets, [(0, 1), (1, 2), (1, 2), (2, 3)]);
+    });
+
+    test('Unigram fallback bytes share one source rune', () {
+      final json = _miniMetaspaceBpe();
+      final vocab = model['model']['vocab'] as Map<String, int>;
+      json['model'] = {
+        'type': 'Unigram',
+        'unk_id': 3,
+        'vocab': [
+          for (final piece in vocab.keys) [piece, -1.0],
+        ],
+      };
+      final unigram = HuggingFaceTokenizerLoader.fromMap(json);
+      final e = unigram.encode('aéb', addSpecialTokens: false);
+      expect(e.ids.last, 6);
+      expect(e.offsets, [(0, 1), (1, 2), (1, 2), (2, 3)]);
+    });
+
+    test('a charsmap changing a letter preserves separate space spans', () {
+      final json = _miniMetaspaceBpe();
+      json['normalizer'] = {
+        'type': 'Precompiled',
+        'precompiled_charsmap': base64Encode(
+          buildPrecompiledCharsmapBlob({'A': 'a'}),
+        ),
+      };
+      final mapped = HuggingFaceTokenizerLoader.fromMap(json);
+      final e = mapped.encode('A  b', addSpecialTokens: false);
+      expect(e.ids, [7, 4, 8]);
+      expect(e.offsets, [(0, 1), (1, 2), (2, 4)]);
+    });
+
+    for (final (text, ids, offsets) in [
+      ('ab', [7, 6], [(0, 1), (1, 2)]),
+      ('a\tb', [7, 9, 6], [(0, 1), (1, 2), (2, 3)]),
+      ('aéb', [7, 16, 17, 6], [(0, 1), (1, 2), (1, 2), (2, 3)]),
+      (
+        'b\u00a0ab',
+        [8, 12, 13, 5, 6],
+        [(0, 1), (1, 2), (1, 2), (2, 3), (3, 4)],
+      ),
+      (
+        'b\u3000ab',
+        [8, 14, 15, 15, 5, 6],
+        [(0, 1), (1, 2), (1, 2), (1, 2), (2, 3), (3, 4)],
+      ),
+      (
+        'a😀éb',
+        [7, 18, 19, 20, 15, 16, 17, 6],
+        [(0, 1), (1, 2), (1, 2), (1, 2), (1, 2), (2, 3), (2, 3), (3, 4)],
+      ),
+    ]) {
+      test('maps tokens to source runes for ${text.runes.toList()}', () {
+        final e = tokenizer.encode(text, addSpecialTokens: false);
+        expect(e.ids, ids);
+        expect(e.wordIds, List.filled(ids.length, 0));
+        expect(e.offsets, offsets);
+      });
+    }
+
+    for (final split in [true, false]) {
+      final json = _miniMetaspaceBpe();
+      json['pre_tokenizer']['split'] = split;
+      final spaces = HuggingFaceTokenizerLoader.fromMap(json);
+      for (final (text, ids, offsets) in [
+        ('  ', [4, 4], [(0, 1), (1, 2)]),
+        ('a  ', [7, 4, 4], [(0, 1), (1, 2), (2, 3)]),
+        ('a  b', [7, 4, 8], [(0, 1), (1, 2), (2, 4)]),
+      ]) {
+        test('preserves spaces in "$text" with split=$split', () {
+          final e = spaces.encode(text, addSpecialTokens: false);
+          expect(e.ids, ids);
+          expect(e.wordIds, List.generate(ids.length, (i) => split ? i : 0));
+          expect(e.offsets, offsets);
+        });
+      }
+    }
+
+    test('WhitespaceSplit excludes only the leading marker of each word', () {
+      final json = _miniMetaspaceBpe();
+      json['pre_tokenizer'] = {
+        'type': 'Sequence',
+        'pretokenizers': [
+          {'type': 'WhitespaceSplit'},
+          json['pre_tokenizer'],
+        ],
+      };
+      final words = HuggingFaceTokenizerLoader.fromMap(json);
+      final e = words.encode('ab\tba', addSpecialTokens: false);
+      expect(e.ids, [7, 6, 8, 5]);
+      expect(e.wordIds, [0, 0, 1, 1]);
+      expect(e.offsets, [(0, 1), (1, 2), (3, 4), (4, 5)]);
+    });
+  });
+
   group(
     'Metaspace(split: true) after Replace(" " -> "▁") matches Hugging Face',
     () {
