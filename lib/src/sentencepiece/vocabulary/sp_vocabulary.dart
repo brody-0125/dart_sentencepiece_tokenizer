@@ -68,6 +68,8 @@ class SpVocabulary {
     final types = Uint8List(size);
     final trie = Trie();
     Trie? userDefined;
+    var unkId = spec.unkId;
+    var unkPiece = spec.unkPiece;
 
     // Match the Viterbi ID width. Only the index is a byte; the value
     // can be any vocabulary ID, with -1 reserved for a missing byte.
@@ -83,6 +85,13 @@ class SpVocabulary {
       idToPiece[i] = text;
       scores[i] = piece.score;
       types[i] = piece.type.value;
+
+      // Native models identify UNK by piece type. The trainer's unk_id
+      // can be omitted even when ID 0 is an ordinary vocabulary piece.
+      if (nativeUnigram && piece.isUnknown) {
+        unkId = i;
+        unkPiece = text;
+      }
 
       // Native Unigram segments only NORMAL and USER_DEFINED pieces.
       // Reserved and UNUSED labels remain addressable by ID, and BYTE
@@ -114,11 +123,11 @@ class SpVocabulary {
       userDefined: userDefined,
       byteToId: byteToId,
       nativeUnigram: nativeUnigram,
-      unkId: spec.unkId,
+      unkId: unkId,
       bosId: spec.bosId,
       eosId: spec.eosId,
       padId: spec.padId,
-      unkPiece: spec.unkPiece,
+      unkPiece: unkPiece,
       bosPiece: spec.bosPiece,
       eosPiece: spec.eosPiece,
       padPiece: spec.padPiece,

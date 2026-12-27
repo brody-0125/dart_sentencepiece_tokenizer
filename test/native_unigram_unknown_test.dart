@@ -71,6 +71,44 @@ void main() {
       }
     });
   }
+  for (final spec in [false, true]) {
+    test('native UNKNOWN piece defines the fallback ID, spec=$spec', () async {
+      // SentencePiece 0.2.3 uses the piece type even when unk_id is absent.
+      // ID 0 is an ordinary token and must never be fused with its neighbor.
+      final native = SentencePieceTokenizer.fromBytes([
+        for (final (word, type) in [
+          ('a', 1),
+          ('<s>', 3),
+          ('</s>', 3),
+          ('▁', 1),
+          ('<other>', 2),
+          ('b', 1),
+        ])
+          ..._field(10, [..._field(10, utf8.encode(word)), 24, type]),
+        if (spec) ..._field(18, [24, 1]),
+      ]);
+      for (final t in [
+        native,
+        TokenizerJsonLoader.fromJsonString(native.toJson()),
+      ]) {
+        expect(t.vocab.unkId, 4);
+        expect(t.vocab.unkPiece, '<other>');
+        expect(t.convertTokensToIds(['a', 'unknown']), [0, 4]);
+        const input = 'aa中😀ab';
+        for (final e in [
+          t.encode(input, addSpecialTokens: false),
+          ...await t.encodeBatchParallel(
+            List.filled(8, input),
+            numWorkers: 2,
+            addSpecialTokens: false,
+          ),
+        ]) {
+          expect(e.ids, [3, 0, 0, 4, 0, 5]);
+          expect(e.offsets, [(0, 0), (0, 1), (1, 2), (2, 4), (4, 5), (5, 6)]);
+        }
+      }
+    });
+  }
   test('special tokens, JSON and workers retain spans', () async {
     final t = _native();
     final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
