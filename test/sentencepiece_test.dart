@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -12,6 +13,12 @@ import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/algorithm/unigram
 import 'test_utils.dart';
 
 void main() {
+  // Unknown field 100 with length -12. Skipping it used to rewind to byte 0.
+  const negativeLengthField = [
+    0xA2, 0x06, //
+    0xF4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
+  ];
+
   group('ProtobufReader', () {
     test('readVarint for small numbers', () {
       // Varint encoding of 1 is just 0x01
@@ -59,12 +66,7 @@ void main() {
     });
 
     test('refuses a negative length', () {
-      // Field 100, length-delimited, length -12: skipping it would return to
-      // the start of the data.
-      final data = Uint8List.fromList([
-        0xA2, 0x06, //
-        0xF4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
-      ]);
+      final data = Uint8List.fromList(negativeLengthField);
 
       expect(
         () => (ProtobufReader(
@@ -425,6 +427,28 @@ void main() {
 
       expect(first.ids.toList(), equals(second.ids.toList()));
       expect(first.tokens, equals(second.tokens));
+    });
+  });
+
+  group('SentencePieceTokenizer.fromBytes', () {
+    test('rejects a negative field length', () async {
+      // A synchronous loop would block the test runner's own timeout.
+      final result = ReceivePort();
+      addTearDown(result.close);
+      final worker = await Isolate.spawn((SendPort reply) {
+        try {
+          SentencePieceTokenizer.fromBytes(negativeLengthField);
+          reply.send(null);
+        } catch (error) {
+          reply.send(error);
+        }
+      }, result.sendPort);
+      addTearDown(() => worker.kill(priority: Isolate.immediate));
+
+      expect(
+        await result.first.timeout(const Duration(seconds: 5)),
+        isA<StateError>(),
+      );
     });
   });
 
