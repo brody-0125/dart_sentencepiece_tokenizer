@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../literal_utf8.dart';
+
 /// Decoder for SentencePiece's precompiled character normalization map.
 ///
 /// The precompiled charsmap is a binary blob containing a DARTS
@@ -90,7 +92,7 @@ class PrecompiledCharsmap {
       }
     }
 
-    return utf8.decode(output.takeBytes(), allowMalformed: true);
+    return decodeLiteralUtf8(output.takeBytes());
   }
 
   /// Find the longest prefix match starting at [start] in [input].

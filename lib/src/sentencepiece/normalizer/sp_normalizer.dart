@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../trie.dart';
 import '../model/model_proto.dart';
 import 'precompiled_charsmap.dart';
 
@@ -12,6 +13,7 @@ class SpNormalizer {
   final bool escapeWhitespaces;
   final String normalizerName;
   final PrecompiledCharsmap? _charsmap;
+  final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
   final List<NormalizerOperation> _operations;
   final Map<int, PrecompiledCharsmap> _compiledOperations = {};
 
@@ -21,11 +23,16 @@ class SpNormalizer {
     this.escapeWhitespaces = true,
     this.normalizerName = '',
     PrecompiledCharsmap? charsmap,
+    Iterable<TrieMatch> Function(String)? userDefinedMatches,
     List<NormalizerOperation> operations = const [],
   }) : _charsmap = charsmap,
+       _userDefinedMatches = userDefinedMatches,
        _operations = operations;
 
-  factory SpNormalizer.fromSpec(NormalizerSpec spec) {
+  factory SpNormalizer.fromSpec(
+    NormalizerSpec spec, {
+    Iterable<TrieMatch> Function(String)? userDefinedMatches,
+  }) {
     PrecompiledCharsmap? charsmap;
     final charsmapBytes = spec.operations.isEmpty
         ? spec.precompiledCharsmap
@@ -39,6 +46,7 @@ class SpNormalizer {
       escapeWhitespaces: spec.escapeWhitespaces,
       normalizerName: spec.name,
       charsmap: charsmap,
+      userDefinedMatches: userDefinedMatches,
       operations: spec.operations,
     );
     for (var i = 0; i < spec.operations.length; i++) {
@@ -114,7 +122,22 @@ class SpNormalizer {
 
     // Step 1: Apply precompiled charsmap normalization (NFKC-like)
     if (_charsmap case final charsmap?) {
-      result = charsmap.normalize(result);
+      // Protect native user-defined symbols from character substitutions.
+      // Apply whitespace rules and dummy prefix once to the whole string.
+      final matches = _userDefinedMatches?.call(text);
+      var start = 0;
+      final buffer = StringBuffer();
+      for (final match in matches ?? const <TrieMatch>[]) {
+        buffer.write(charsmap.normalize(text.substring(start, match.start)));
+        buffer.write(match.token);
+        start = match.end;
+      }
+      if (start == 0) {
+        result = charsmap.normalize(text);
+      } else {
+        buffer.write(charsmap.normalize(text.substring(start)));
+        result = buffer.toString();
+      }
     }
 
     // Step 2: Remove extra whitespaces
