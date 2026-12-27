@@ -175,8 +175,10 @@ class ProtobufReader {
   }
 
   void _skipGroup() {
-    // Count the opening tag already consumed by skipField.
+    // Matches the default protobuf nesting limit in Java and C++.
     const maxGroupDepth = 100;
+
+    // The caller has already consumed the opening tag.
     var depth = 1;
     while (depth > 0) {
       final tag = readTag();

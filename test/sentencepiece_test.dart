@@ -498,7 +498,11 @@ void main() {
     });
 
     test('rejects deeply nested groups without overflowing the stack', () {
-      final bytes = Uint8List(100000)..fillRange(0, 100000, startGroup);
+      const depth = 50000;
+      final bytes = Uint8List(depth * 2)
+        ..fillRange(0, depth, startGroup)
+        ..fillRange(depth, depth * 2, endGroup);
+
       expect(() => SentencePieceTokenizer.fromBytes(bytes), throwsStateError);
     });
   });
