@@ -47,7 +47,7 @@ class _HfMetadata {
   final bool addDummyPrefix;
   final bool escapeWhitespaces;
   final bool removeExtraWhitespaces;
-  final bool byteFallback;
+  final HfUnigramDecoder decoder;
   final int unkId;
   final int bosId;
   final int eosId;
@@ -70,7 +70,7 @@ class _HfMetadata {
     this.addDummyPrefix = true,
     this.escapeWhitespaces = true,
     this.removeExtraWhitespaces = false,
-    this.byteFallback = false,
+    this.decoder = HfUnigramDecoder.none,
     this.unkId = 0,
     this.bosId = 1,
     this.eosId = 2,
@@ -234,7 +234,7 @@ class HuggingFaceTokenizerLoader {
         meta,
         pieces.length,
         unkId,
-        meta.byteFallback,
+        modelData['byte_fallback'] as bool? ?? false,
         modelData['fuse_unk'] as bool? ?? true,
       ),
       normalizerSpec: _buildNormalizerSpec(meta),
@@ -253,7 +253,7 @@ class HuggingFaceTokenizerLoader {
 
     final rawMerges = modelData['merges'] as List? ?? [];
     final byteFallback =
-        modelData['byte_fallback'] as bool? ?? meta.byteFallback;
+        modelData['byte_fallback'] as bool? ?? meta.decoder.usesBytes;
 
     final mergeScores = <String, double>{};
     for (var i = 0; i < rawMerges.length; i++) {
@@ -354,6 +354,7 @@ class HuggingFaceTokenizerLoader {
       padPiece: meta.padPiece,
       byteFallback: byteFallback,
       fuseUnk: fuseUnk,
+      hfUnigramDecoder: modelType == ModelType.unigram ? meta.decoder : null,
     );
   }
 
@@ -415,11 +416,7 @@ class HuggingFaceTokenizerLoader {
       if (preTokenizer!.addPrefixSpace) addDummyPrefix = true;
     }
 
-    bool byteFallback = false;
-    final decoderData = data['decoder'] as Map<String, dynamic>?;
-    if (decoderData != null) {
-      byteFallback = _hasDecoderByteFallback(decoderData);
-    }
+    final decoder = _decoderPolicy(data['decoder'] as Map<String, dynamic>?);
 
     bool addBosToken = false;
     bool addEosToken = false;
@@ -440,7 +437,7 @@ class HuggingFaceTokenizerLoader {
       addDummyPrefix: addDummyPrefix,
       escapeWhitespaces: escapeWhitespaces,
       removeExtraWhitespaces: normalizer.removeExtraWhitespaces,
-      byteFallback: byteFallback,
+      decoder: decoder,
       unkId: unkId,
       bosId: bosId,
       eosId: eosId,
@@ -754,16 +751,34 @@ class HuggingFaceTokenizerLoader {
     );
   }
 
-  static bool _hasDecoderByteFallback(Map<String, dynamic> data) {
-    final type = data['type'] as String?;
-    if (type == 'ByteFallback') return true;
-    if (type == 'Sequence') {
-      final decoders = data['decoders'] as List? ?? [];
-      for (final raw in decoders) {
-        if (_hasDecoderByteFallback(raw as Map<String, dynamic>)) return true;
+  static HfUnigramDecoder _decoderPolicy(Map<String, dynamic>? data) {
+    if (data == null) return HfUnigramDecoder.none;
+    var bytes = false;
+    var whitespace = false;
+    void visit(Map<String, dynamic> decoder) {
+      switch (decoder['type']) {
+        case 'ByteFallback':
+          bytes = true;
+        case 'Sequence':
+          for (final child in decoder['decoders'] as List? ?? const []) {
+            visit(child as Map<String, dynamic>);
+          }
+        case 'Fuse':
+          break;
+        default:
+          // Keep the existing SentencePiece whitespace handling for
+          // Metaspace and Replace/Strip pipelines.
+          whitespace = true;
       }
     }
-    return false;
+
+    visit(data);
+    if (whitespace) {
+      return bytes
+          ? HfUnigramDecoder.sentencePieceWithBytes
+          : HfUnigramDecoder.sentencePiece;
+    }
+    return bytes ? HfUnigramDecoder.byteFallback : HfUnigramDecoder.fuse;
   }
 
   static (bool, bool, int, int, int) _parsePostProcessor(

@@ -747,22 +747,48 @@ class SentencePieceTokenizer {
     return workersByItems.clamp(1, maxWorkers);
   }
 
+  late final _hfSpecialIds = {
+    for (final token in addedTokenRules)
+      if (token.special) token.id,
+  };
+
   /// Decode token IDs back to text.
   ///
   /// Consecutive byte tokens form a UTF-8 sequence. Malformed or incomplete
   /// sequences are decoded with replacement characters.
   String decode(List<int> ids, {bool skipSpecialTokens = true}) {
+    final decoder = vocab.hfUnigramDecoder;
+    if (decoder != null && skipSpecialTokens) {
+      // HF filters registered specials before running the decoder. An unk_id
+      // alone does not register its spelling as a special token.
+      ids = ids
+          .where(
+            (id) =>
+                !_hfSpecialIds.contains(id) && !vocab.isAddedSpecialTokenId(id),
+          )
+          .toList();
+    }
+    if (decoder == HfUnigramDecoder.none) {
+      return ids.map(vocab.idToPiece).join(' ');
+    }
     final buffer = StringBuffer();
     final bytes = <int>[];
 
     void flushBytes() {
       if (bytes.isEmpty) return;
-      buffer.write(decodeLiteralUtf8(bytes));
+      try {
+        buffer.write(decodeLiteralUtf8(bytes, allowMalformed: decoder == null));
+      } on FormatException {
+        // ByteFallback replaces each byte of an invalid run.
+        buffer.write('�' * bytes.length);
+      }
       bytes.clear();
     }
 
     for (final id in ids) {
-      final byte = vocab.byteTokenToValue(id);
+      final byte = decoder == null || decoder.usesBytes
+          ? vocab.byteTokenToValue(id)
+          : null;
       if (byte != null) {
         bytes.add(byte);
         continue;
@@ -770,13 +796,16 @@ class SentencePieceTokenizer {
 
       // Even a skipped token separates two independent byte runs.
       flushBytes();
-      if (!skipSpecialTokens || !vocab.isSpecialToken(id)) {
+      if (decoder != null || !skipSpecialTokens || !vocab.isSpecialToken(id)) {
         buffer.write(vocab.idToPiece(id));
       }
     }
     flushBytes();
 
-    return _normalizer.denormalize(buffer.toString());
+    final text = buffer.toString();
+    return decoder == null || decoder.usesWhitespaceRules
+        ? _normalizer.denormalize(text)
+        : text;
   }
 
   /// Decode multiple token ID sequences.
@@ -1574,6 +1603,7 @@ class _SerializableModelData {
   final String padPiece;
   final bool byteFallback;
   final bool nativeUnigram;
+  final HfUnigramDecoder? hfUnigramDecoder;
   final bool fuseUnk;
   final ModelType modelType;
   final bool addDummyPrefix;
@@ -1606,6 +1636,7 @@ class _SerializableModelData {
     required this.padPiece,
     required this.byteFallback,
     required this.nativeUnigram,
+    required this.hfUnigramDecoder,
     required this.fuseUnk,
     required this.modelType,
     required this.addDummyPrefix,
@@ -1652,6 +1683,7 @@ class _SerializableModelData {
       padPiece: tokenizer.vocab.padPiece,
       byteFallback: tokenizer.vocab.hasByteFallback,
       nativeUnigram: tokenizer.vocab.nativeUnigram,
+      hfUnigramDecoder: tokenizer.vocab.hfUnigramDecoder,
       fuseUnk: tokenizer.fuseUnknownTokens,
       modelType: tokenizer.modelType,
       addDummyPrefix: tokenizer._normalizer.addDummyPrefix,
@@ -1737,6 +1769,7 @@ class _SerializableModelData {
         padPiece: padPiece,
         byteFallback: byteFallback,
         nativeUnigram: nativeUnigram,
+        hfUnigramDecoder: hfUnigramDecoder,
         fuseUnk: fuseUnk,
       ),
       normalizerSpec: NormalizerSpec(

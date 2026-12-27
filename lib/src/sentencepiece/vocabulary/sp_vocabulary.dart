@@ -15,6 +15,7 @@ class SpVocabulary {
   final Int32List? _byteToId;
 
   final bool nativeUnigram;
+  final HfUnigramDecoder? hfUnigramDecoder;
   final int unkId;
   int bosId;
   int eosId;
@@ -39,6 +40,7 @@ class SpVocabulary {
     required Trie? userDefined,
     Int32List? byteToId,
     required this.nativeUnigram,
+    required this.hfUnigramDecoder,
     required this.unkId,
     required this.bosId,
     required this.eosId,
@@ -123,6 +125,7 @@ class SpVocabulary {
       userDefined: userDefined,
       byteToId: byteToId,
       nativeUnigram: nativeUnigram,
+      hfUnigramDecoder: spec.hfUnigramDecoder,
       unkId: unkId,
       bosId: spec.bosId,
       eosId: spec.eosId,

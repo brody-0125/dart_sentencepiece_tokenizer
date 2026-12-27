@@ -13,6 +13,12 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
   final bool byteFallback;
   final bool fuseUnk;
 
+  // HF chooses a path of vocabulary pieces first. Byte fallback applies
+  // afterwards to each complete unknown run, without changing path scores.
+  bool get _hfBytes => byteFallback && vocab.hfUnigramDecoder != null;
+  late final double _hfUnknownScore =
+      vocab.scores.reduce((a, b) => a < b ? a : b) - 10.0;
+
   UnigramAlgorithm({
     required this.vocab,
     this.byteFallback = false,
@@ -38,21 +44,22 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
     final path = _bestPath(text);
     var pendingStart = -1;
     var pendingEnd = 0;
+    var unitStart = 0;
+    var unitEnd = 0;
 
     void flushUnknown() {
       if (pendingStart < 0) return;
-      emit(vocab.unkId, pendingStart, pendingEnd);
-      pendingStart = -1;
-    }
-
-    void append(int id, int start, int end) {
-      if (fuseUnk && id == vocab.unkId) {
-        if (pendingStart < 0) pendingStart = start;
-        pendingEnd = end;
+      if (_hfBytes) {
+        _emitHfRun(
+          text.substring(unitStart, unitEnd),
+          pendingStart,
+          pendingEnd,
+          emit,
+        );
       } else {
-        flushUnknown();
-        emit(id, start, end);
+        emit(vocab.unkId, pendingStart, pendingEnd);
       }
+      pendingStart = -1;
     }
 
     var rune = 0;
@@ -65,7 +72,9 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
         end = match?.end ?? _getNextCharEnd(text, start);
         id =
             match?.tokenId ??
-            (byteFallback && vocab.hasByteFallback ? -1 : vocab.unkId);
+            (byteFallback && !_hfBytes && vocab.hasByteFallback
+                ? -1
+                : vocab.unkId);
       } else {
         end = path.next[start];
         id = path.ids[end];
@@ -76,16 +85,55 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
       for (var i = start; i < end; i = _getNextCharEnd(text, i)) {
         rune++;
       }
+      void append(int token) {
+        if (token == vocab.unkId && (fuseUnk || _hfBytes)) {
+          if (pendingStart < 0) {
+            pendingStart = first;
+            unitStart = start;
+          }
+          pendingEnd = rune;
+          unitEnd = end;
+          if (!fuseUnk) flushUnknown();
+        } else {
+          flushUnknown();
+          emit(token, first, rune);
+        }
+      }
+
       if (id < 0) {
         for (final byte in utf8.encode(text.substring(start, end))) {
-          append(vocab.valueToByteToken(byte) ?? vocab.unkId, first, rune);
+          append(vocab.valueToByteToken(byte) ?? vocab.unkId);
         }
       } else {
-        append(id, first, rune);
+        append(id);
       }
       start = end;
     }
     flushUnknown();
+  }
+
+  void _emitHfRun(
+    String run,
+    int start,
+    int end,
+    void Function(int, int, int) emit,
+  ) {
+    // A literal unknown label is itself a valid vocabulary entry.
+    if (vocab.contains(run)) {
+      emit(vocab.pieceToId(run), start, end);
+      return;
+    }
+    final bytes = utf8.encode(run);
+    // Validate before emitting. One missing byte invalidates the whole run.
+    if (bytes.any((b) => vocab.valueToByteToken(b) == null)) {
+      emit(vocab.unkId, start, end);
+      return;
+    }
+    var rune = start - 1;
+    for (final byte in bytes) {
+      if ((byte & 0xc0) != 0x80) rune++;
+      emit(vocab.valueToByteToken(byte)!, rune, rune + 1);
+    }
   }
 
   ({Int32List next, Int32List ids})? _bestPath(String text) {
@@ -105,18 +153,21 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
       // Find all matching tokens at position i
       final matches = vocab.findAllPrefixes(text, i);
 
-      if (matches.isNotEmpty) {
-        for (final match in matches) {
-          final j = match.end;
-          final score = bestScore[i] + vocab.getScore(match.tokenId);
+      final charEnd = _getNextCharEnd(text, i);
+      var hasSingle = false;
+      for (final match in matches) {
+        if (match.end == charEnd) hasSingle = true;
+        final j = match.end;
+        final score = bestScore[i] + vocab.getScore(match.tokenId);
 
-          if (score > bestScore[j]) {
-            bestScore[j] = score;
-            bestPrev[j] = i;
-            bestTokenId[j] = match.tokenId;
-          }
+        if (score > bestScore[j]) {
+          bestScore[j] = score;
+          bestPrev[j] = i;
+          bestTokenId[j] = match.tokenId;
         }
-      } else if (byteFallback && vocab.hasByteFallback) {
+      }
+      if (_hfBytes ? hasSingle : matches.isNotEmpty) continue;
+      if (!_hfBytes && byteFallback && vocab.hasByteFallback) {
         // No matches, try byte fallback
         final byteTokens = _scoreBytes(text, i);
         if (byteTokens != null) {
@@ -132,8 +183,9 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
         }
       } else {
         // Fallback to single character as UNK
-        final charEnd = _getNextCharEnd(text, i);
-        final score = bestScore[i] + vocab.getScore(vocab.unkId);
+        final score =
+            bestScore[i] +
+            (_hfBytes ? _hfUnknownScore : vocab.getScore(vocab.unkId));
 
         if (score > bestScore[charEnd]) {
           bestScore[charEnd] = score;

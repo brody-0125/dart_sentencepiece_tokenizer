@@ -216,6 +216,7 @@ void main() {
       json['model'] = {
         'type': 'Unigram',
         'unk_id': 3,
+        'byte_fallback': true,
         'vocab': [
           for (final piece in vocab.keys) [piece, -1.0],
         ],
@@ -253,9 +254,21 @@ void main() {
         }
       });
 
-      test('also preserves byte order on the forward fallback path', () {
-        // Missing 0x78 for x makes the Viterbi path incomplete.
+      test('a missing byte prevents fallback for the fused run', () {
         final e = unigram.encode('aéxb', addSpecialTokens: false);
+        expect(e.ids, [7, 3, 6]);
+        expect(e.offsets, [(0, 1), (1, 3), (3, 4)]);
+      });
+
+      test('unfused fallback preserves byte order before a missing byte', () {
+        final unfused = HuggingFaceTokenizerLoader.fromMap({
+          ...json,
+          'model': {
+            ...json['model'] as Map<String, dynamic>,
+            'fuse_unk': false,
+          },
+        });
+        final e = unfused.encode('aéxb', addSpecialTokens: false);
         expect(e.ids, [7, 16, 17, 3, 6]);
         expect(e.offsets, [(0, 1), (1, 2), (1, 2), (2, 3), (3, 4)]);
       });

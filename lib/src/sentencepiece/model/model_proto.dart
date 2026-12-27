@@ -61,6 +61,20 @@ class SentencePiece {
   String toString() => 'SentencePiece($piece, score: $score, type: $type)';
 }
 
+/// Decoding policy for HF Unigram files. A null policy preserves the
+/// behavior of native models and snapshots without source metadata.
+enum HfUnigramDecoder {
+  none,
+  fuse,
+  byteFallback,
+  sentencePiece,
+  sentencePieceWithBytes;
+
+  bool get usesBytes => this == byteFallback || this == sentencePieceWithBytes;
+  bool get usesWhitespaceRules =>
+      this == sentencePiece || this == sentencePieceWithBytes;
+}
+
 /// Training specification from the model.
 ///
 /// Default token IDs (unkId=0, bosId=1, eosId=2, padId=-1) comply with the
@@ -84,6 +98,7 @@ class TrainerSpec {
   /// Native Unigram reserves UNKNOWN and CONTROL for output and lookup.
   /// HF and older snapshots allow these labels in ordinary input.
   final bool nativeUnigram;
+  final HfUnigramDecoder? hfUnigramDecoder;
 
   const TrainerSpec({
     this.modelType = ModelType.unigram,
@@ -100,6 +115,7 @@ class TrainerSpec {
     this.byteFallback = false,
     this.fuseUnk = false,
     this.nativeUnigram = false,
+    this.hfUnigramDecoder,
   });
 
   bool get isUnigram => modelType == ModelType.unigram;

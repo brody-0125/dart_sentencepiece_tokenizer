@@ -305,7 +305,7 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - `TemplateProcessing` BOS/EOS post-processing with declared special-token IDs
 - Tokenizer-level padding and truncation settings, preserving post-processor special tokens
 - Unigram consecutive unknown-token fusion (`fuse_unk`)
-- Byte fallback from decoder configuration
+- Independent Unigram byte fallback and decoder configuration
 - Added tokens beyond base vocabulary
 
 Native Unigram models loaded from SentencePiece protobuf match only normal
@@ -324,10 +324,23 @@ while a map that converts tabs to spaces allows them to be folded. When
 both `remove_extra_whitespaces` and `escape_whitespaces` are enabled,
 the normalizer also trims trailing literal `▁` markers.
 
-Hugging Face Unigram keeps vocabulary labels matchable and honors explicit `added_tokens`
-boundaries. This library also honors an explicit `fuse_unk: false` for backwards
-compatibility, even though Hugging Face tokenizers 0.23.3 ignores that setting
-for Unigram.
+Hugging Face Unigram reads `model.byte_fallback` for encoding. If omitted,
+it defaults to `false`. Files that previously relied on a `ByteFallback`
+decoder to enable encoding must set `model.byte_fallback` to `true`.
+A fused unknown run is encoded as bytes only if every required byte is
+available. Otherwise the entire run receives one unknown ID. Each emitted
+byte keeps its own character's source range.
+
+Explicit `added_tokens` separate runs. This package honors an explicit
+`fuse_unk: false` for backwards compatibility, even though Hugging Face
+tokenizers 0.23.3 ignores that setting for Unigram.
+
+When decoding HF Unigram, only registered special tokens are skipped.
+The `ByteFallback` decoder converts byte labels to UTF-8 even when byte
+encoding is disabled. Without a decoder, vocabulary labels are joined
+with spaces. New snapshots store these rules in `hf_unigram_decoder`.
+Older snapshots keep their original behavior. Reload the source HF file
+to apply the new rules.
 
 As of 1.4.2, `Metaspace` replaces only literal spaces (`U+0020`) after
 normalization. It preserves markers for repeated and trailing spaces. Tabs,
