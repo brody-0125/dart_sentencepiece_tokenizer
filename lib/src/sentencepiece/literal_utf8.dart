@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-/// A protobuf string or fallback byte run is text, not a standalone file.
+/// Preserve leading U+FEFF in protobuf strings, charsmap output and byte runs.
 /// Dart removes one UTF-8 signature, so restore that literal U+FEFF.
 String decodeLiteralUtf8(List<int> bytes) {
   final decoded = utf8.decode(bytes, allowMalformed: true);

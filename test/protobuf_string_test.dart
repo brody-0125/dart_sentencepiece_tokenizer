@@ -73,7 +73,7 @@ void main() {
   // SHA-pinned model from issue #50, flutter_edge_ai at 1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf.
   final path = Platform.environment['EMBEDDINGGEMMA_MODEL'];
   test(
-    'EmbeddingGemma plain and BOM-prefixed vocabulary entries',
+    'EmbeddingGemma vocabulary matches SentencePiece in both directions',
     () {
       final bytes = File(path!).readAsBytesSync();
       expect(
@@ -93,6 +93,28 @@ void main() {
       const ids = [8510, 715, 236865, 237922, 140291, 88979, 180799];
       expect(t.convertTokensToIds(pieces), ids);
       expect(t.convertIdsToTokens(ids), pieces);
+
+      // Python SentencePiece 0.2.3 reference, in ID order:
+      // b = sp.id_to_piece(i).encode('utf-8')
+      // digest.update(len(b).to_bytes(4, 'big') + b)
+      expect(t.vocabSize, 262144);
+      final reference = BytesBuilder();
+      final length = ByteData(4);
+      for (var id = 0; id < t.vocabSize; id++) {
+        final piece = t.vocab.idToPiece(id);
+        final actual = t.vocab.pieceToId(piece);
+        if (actual != id) {
+          fail('Piece $id maps back to $actual: ${piece.runes.toList()}');
+        }
+        final encoded = utf8.encode(piece);
+        length.setUint32(0, encoded.length, Endian.big);
+        reference.add(length.buffer.asUint8List());
+        reference.add(encoded);
+      }
+      expect(
+        sha256.convert(reference.takeBytes()).toString(),
+        '5edf52ae4cc0abed0ad0f06d1dc609dfeaca1c1558a723a5e48210f933eb16ff',
+      );
     },
     skip: path == null
         ? 'Set EMBEDDINGGEMMA_MODEL to the pinned model from #50'

@@ -241,12 +241,7 @@ void main() {
       expect(fixture['rows'], hasLength(501));
       for (final row in fixture['rows']) {
         final String text = fixture['prefixes'][row['prefix']] + row['text'];
-        final expected = List<int>.from(row['ids']);
-        // #50: before literal BOM preservation, only these lookup keys collide.
-        if (m.vocab.idToPiece(237922).isEmpty) {
-          if (row['name'] == 'tags/42') expected[0] = 140291;
-          if (row['name'] == 'unicode/19') expected[0] = 88979;
-        }
+        final expected = row['ids'] as List;
         expect(
           m.encode(text, addSpecialTokens: false).ids,
           expected,
