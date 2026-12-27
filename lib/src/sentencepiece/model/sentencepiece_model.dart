@@ -43,31 +43,31 @@ class SentencePieceModelLoader {
             final embedded = reader.readEmbeddedMessage();
             pieces.add(_parseSentencePiece(embedded));
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 2: // trainer_spec
           if (wireType == WireType.lengthDelimited) {
             final embedded = reader.readEmbeddedMessage();
             trainerSpec = _parseTrainerSpec(embedded);
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 3: // normalizer_spec
           if (wireType == WireType.lengthDelimited) {
             final embedded = reader.readEmbeddedMessage();
             normalizerSpec = _parseNormalizerSpec(embedded);
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 5: // denormalizer_spec
           if (wireType == WireType.lengthDelimited) {
             final embedded = reader.readEmbeddedMessage();
             denormalizerSpec = _parseNormalizerSpec(embedded);
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         default:
-          reader.skipField(wireType);
+          reader.skipField(tag);
       }
     }
 
@@ -95,22 +95,22 @@ class SentencePieceModelLoader {
           if (wireType == WireType.lengthDelimited) {
             piece = reader.readString();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 2: // score
           if (wireType == WireType.fixed32) {
             score = reader.readFloat();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 3: // type
           if (wireType == WireType.varint) {
             type = PieceType.fromValue(reader.readVarint());
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         default:
-          reader.skipField(wireType);
+          reader.skipField(tag);
       }
     }
 
@@ -143,70 +143,70 @@ class SentencePieceModelLoader {
           if (wireType == WireType.varint) {
             modelType = ModelType.fromValue(reader.readVarint());
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 4: // vocab_size
           if (wireType == WireType.varint) {
             vocabSize = reader.readVarint();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 35: // byte_fallback
           if (wireType == WireType.varint) {
             byteFallback = reader.readBool();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 40: // unk_id
           if (wireType == WireType.varint) {
             unkId = reader.readSignedVarint();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 41: // bos_id
           if (wireType == WireType.varint) {
             bosId = reader.readSignedVarint();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 42: // eos_id
           if (wireType == WireType.varint) {
             eosId = reader.readSignedVarint();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 43: // pad_id
           if (wireType == WireType.varint) {
             padId = reader.readSignedVarint();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 45: // unk_piece
           if (wireType == WireType.lengthDelimited) {
             unkPiece = reader.readString();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 46: // bos_piece
           if (wireType == WireType.lengthDelimited) {
             bosPiece = reader.readString();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 47: // eos_piece
           if (wireType == WireType.lengthDelimited) {
             eosPiece = reader.readString();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 48: // pad_piece
           if (wireType == WireType.lengthDelimited) {
             padPiece = reader.readString();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         default:
-          reader.skipField(wireType);
+          reader.skipField(tag);
       }
     }
 
@@ -243,34 +243,34 @@ class SentencePieceModelLoader {
           if (wireType == WireType.lengthDelimited) {
             name = reader.readString();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 2: // precompiled_charsmap
           if (wireType == WireType.lengthDelimited) {
             precompiledCharsmap = reader.readBytes();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 3: // add_dummy_prefix
           if (wireType == WireType.varint) {
             addDummyPrefix = reader.readBool();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 4: // remove_extra_whitespaces
           if (wireType == WireType.varint) {
             removeExtraWhitespaces = reader.readBool();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         case 5: // escape_whitespaces
           if (wireType == WireType.varint) {
             escapeWhitespaces = reader.readBool();
           } else {
-            reader.skipField(wireType);
+            reader.skipField(tag);
           }
         default:
-          reader.skipField(wireType);
+          reader.skipField(tag);
       }
     }
 

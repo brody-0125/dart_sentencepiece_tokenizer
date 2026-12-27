@@ -150,7 +150,8 @@ class ProtobufReader {
     return ProtobufReader(bytes);
   }
 
-  void skipField(int wireType) {
+  void skipField((int fieldNumber, int wireType) tag) {
+    final (fieldNumber, wireType) = tag;
     switch (wireType) {
       case WireType.varint:
         readVarint();
@@ -160,9 +161,9 @@ class ProtobufReader {
         final length = _readLength();
         _position += length;
       case WireType.startGroup:
-        _skipGroup();
+        _skipGroup(fieldNumber);
       case WireType.endGroup:
-        break;
+        throw StateError('Unexpected end of protobuf group $fieldNumber');
       case WireType.fixed32:
         _position += 4;
       default:
@@ -174,29 +175,34 @@ class ProtobufReader {
     }
   }
 
-  void _skipGroup() {
+  void _skipGroup(int openingField) {
     // Matches the default protobuf nesting limit in Java and C++.
     const maxGroupDepth = 100;
 
     // The caller has already consumed the opening tag.
-    var depth = 1;
-    while (depth > 0) {
+    final openGroups = [openingField];
+    while (openGroups.isNotEmpty) {
       final tag = readTag();
       if (tag == null) {
         throw StateError('Unexpected end of data while skipping group');
       }
 
-      final (_, wireType) = tag;
+      final (fieldNumber, wireType) = tag;
       switch (wireType) {
         case WireType.startGroup:
-          if (depth == maxGroupDepth) {
+          if (openGroups.length == maxGroupDepth) {
             throw StateError('Protobuf group nesting exceeds $maxGroupDepth');
           }
-          depth++;
+          openGroups.add(fieldNumber);
         case WireType.endGroup:
-          depth--;
+          final expected = openGroups.removeLast();
+          if (fieldNumber != expected) {
+            throw StateError(
+              'Expected end of protobuf group $expected, got $fieldNumber',
+            );
+          }
         default:
-          skipField(wireType);
+          skipField(tag);
       }
     }
   }
