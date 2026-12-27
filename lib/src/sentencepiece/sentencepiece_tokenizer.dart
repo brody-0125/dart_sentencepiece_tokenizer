@@ -758,19 +758,18 @@ class SentencePieceTokenizer {
   /// sequences are decoded with replacement characters.
   String decode(List<int> ids, {bool skipSpecialTokens = true}) {
     final decoder = vocab.hfUnigramDecoder;
-    if (decoder != null && skipSpecialTokens) {
-      // HF filters registered specials before running the decoder. An unk_id
-      // alone does not register its spelling as a special token.
-      ids = ids
-          .where(
+    // HF filters registered specials before decoding. An unk_id alone
+    // does not register its spelling as a special token.
+    final tokens = decoder != null && skipSpecialTokens
+        ? ids.where(
             (id) =>
                 !_hfSpecialIds.contains(id) && !vocab.isAddedSpecialTokenId(id),
           )
-          .toList();
-    }
+        : ids;
     if (decoder == HfUnigramDecoder.none) {
-      return ids.map(vocab.idToPiece).join(' ');
+      return tokens.map(vocab.idToPiece).join(' ');
     }
+    final decodeBytes = decoder == null || decoder.usesBytes;
     final buffer = StringBuffer();
     final bytes = <int>[];
 
@@ -785,16 +784,14 @@ class SentencePieceTokenizer {
       bytes.clear();
     }
 
-    for (final id in ids) {
-      final byte = decoder == null || decoder.usesBytes
-          ? vocab.byteTokenToValue(id)
-          : null;
+    for (final id in tokens) {
+      final byte = decodeBytes ? vocab.byteTokenToValue(id) : null;
       if (byte != null) {
         bytes.add(byte);
         continue;
       }
 
-      // Even a skipped token separates two independent byte runs.
+      // Native and legacy decoding preserve boundaries at skipped IDs.
       flushBytes();
       if (decoder != null || !skipSpecialTokens || !vocab.isSpecialToken(id)) {
         buffer.write(vocab.idToPiece(id));

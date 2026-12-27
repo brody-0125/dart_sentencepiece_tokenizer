@@ -155,4 +155,47 @@ void main() {
       expect(t.decode([1, 69, 2]), 'a<0x41>b');
     }
   });
+  test('HF filters specials before decoding a byte sequence', () {
+    final model = _model(
+      special: true,
+      decoder: {
+        'type': 'Sequence',
+        'decoders': [
+          {'type': 'ByteFallback'},
+          {'type': 'Fuse'},
+        ],
+      },
+    );
+    for (final t in _both(model)) {
+      expect(t.decode([199, 0, 173]), 'é');
+      expect(t.decode([199, 0, 173], skipSpecialTokens: false), '�<unk>�');
+      expect(t.decode([232, 188]), '��');
+      expect(t.decode([69, 259, 70]), '���');
+      expect(t.decode([243, 191, 195, 69]), '\uFEFFA');
+      expect(t.decode([1, 259, 2]), 'a�b');
+    }
+  });
+  test('legacy snapshots retain their original decoding rules', () {
+    final snapshot =
+        jsonDecode(_model(decoder: null).toJson()) as Map<String, dynamic>;
+    expect(snapshot.remove('hf_unigram_decoder'), 'none');
+    final old = TokenizerJsonLoader.fromJsonString(jsonEncode(snapshot));
+    expect(old.decode([1, 0, 69, 2]), 'aAb');
+  });
+  test('rejects conflicting or unknown snapshot decoder policies', () {
+    final snapshot = jsonDecode(_model().toJson()) as Map<String, dynamic>;
+    for (final invalid in [
+      {'hf_unigram_decoder': 'missing'},
+      {'hf_unigram_decoder': null},
+      {'native_unigram': true},
+      {'model_type': 'bpe'},
+    ]) {
+      expect(
+        () => TokenizerJsonLoader.fromJsonString(
+          jsonEncode({...snapshot, ...invalid}),
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 }
