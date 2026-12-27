@@ -144,9 +144,11 @@ class SpVocabulary {
 
   Trie get trie => _trie;
 
-  /// Only native Unigram checks symbols at each charsmap input position.
   TrieMatch? Function(String, int)? get unigramPrefix =>
       nativeUnigram ? _userDefined?.findLongestPrefix : null;
+
+  TrieMatch? Function(String, int)? get bpePrefix =>
+      nativeBpe ? _userDefined?.findLongestPrefix : null;
 
   Iterable<TrieMatch> userDefinedMatches(String text) sync* {
     final trie = _userDefined;

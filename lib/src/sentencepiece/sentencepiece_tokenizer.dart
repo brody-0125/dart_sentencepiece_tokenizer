@@ -198,6 +198,9 @@ class SentencePieceTokenizer {
           ? vocab.userDefinedMatches
           : null,
       unigramPrefix: vocab.unigramPrefix,
+      bpePrefix: vocab.bpePrefix,
+      treatWhitespaceAsSuffix:
+          vocab.nativeBpe && model.trainerSpec.treatWhitespaceAsSuffix,
     );
     final algorithm = _createAlgorithm(model, vocab);
 
@@ -1606,6 +1609,7 @@ class _SerializableModelData {
   final bool byteFallback;
   final bool nativeUnigram;
   final bool nativeBpe;
+  final bool treatWhitespaceAsSuffix;
   final HfUnigramDecoder? hfUnigramDecoder;
   final bool fuseUnk;
   final ModelType modelType;
@@ -1640,6 +1644,7 @@ class _SerializableModelData {
     required this.byteFallback,
     required this.nativeUnigram,
     required this.nativeBpe,
+    required this.treatWhitespaceAsSuffix,
     required this.hfUnigramDecoder,
     required this.fuseUnk,
     required this.modelType,
@@ -1688,6 +1693,7 @@ class _SerializableModelData {
       byteFallback: tokenizer.vocab.hasByteFallback,
       nativeUnigram: tokenizer.vocab.nativeUnigram,
       nativeBpe: tokenizer.vocab.nativeBpe,
+      treatWhitespaceAsSuffix: tokenizer.normalizer.treatWhitespaceAsSuffix,
       hfUnigramDecoder: tokenizer.vocab.hfUnigramDecoder,
       fuseUnk: tokenizer.fuseUnknownTokens,
       modelType: tokenizer.modelType,
@@ -1775,6 +1781,7 @@ class _SerializableModelData {
         byteFallback: byteFallback,
         nativeUnigram: nativeUnigram,
         nativeBpe: nativeBpe,
+        treatWhitespaceAsSuffix: treatWhitespaceAsSuffix,
         hfUnigramDecoder: hfUnigramDecoder,
         fuseUnk: fuseUnk,
       ),

@@ -19,7 +19,11 @@ List<int> _field(int tag, List<int> bytes) {
 
 // Recreate the merge ranks from #68 without shipping a full NFKC table.
 // Only the mappings exercised below are needed.
-SentencePieceTokenizer _model(String name) {
+SentencePieceTokenizer _model(
+  String name, {
+  bool suffix = false,
+  String? flags,
+}) {
   final symbols = name == 'udspace';
   final ranks = switch (name) {
     'dummy' =>
@@ -36,12 +40,16 @@ SentencePieceTokenizer _model(String name) {
     if (symbols) '  ',
     ...ranks.split(' '),
     ...'▁oelhrdtuwabcfgijkmnpqsvxyz'.split(''),
+    ' ',
+    if (symbols) '\u0301',
   ];
-  final bits = switch (name) {
-    'dummy' => '101',
-    'collapse' => '011',
-    _ => '111',
-  };
+  final bits =
+      flags ??
+      switch (name) {
+        'dummy' => '101',
+        'collapse' => '011',
+        _ => '111',
+      };
   return SentencePieceTokenizer.fromBytes([
     for (final (i, word) in words.indexed)
       ..._field(10, [
@@ -55,16 +63,28 @@ SentencePieceTokenizer _model(String name) {
             ? 2
             : i < 3
             ? 3
-            : word == '  '
+            : word == '  ' || word == '\u0301'
             ? 4
             : 1,
       ]),
-    ..._field(18, [24, 2, 32, words.length]),
+    ..._field(18, [
+      24,
+      2,
+      32,
+      words.length,
+      if (suffix) ...[0xc0, 1, 1],
+    ]),
     ..._field(26, [
       if (symbols)
         ..._field(
           18,
-          buildPrecompiledCharsmapBlob({'\t': ' ', 'Ａ': 'A', 'ﬁ': 'fi'}),
+          buildPrecompiledCharsmapBlob({
+            '\t': ' ',
+            'Ａ': 'A',
+            'ﬁ': 'fi',
+            'e\u0301': 'é',
+            '\u0001': '',
+          }),
         ),
       for (final (i, b) in bits.split('').indexed) ...[
         (i + 3) << 3,
@@ -75,6 +95,62 @@ SentencePieceTokenizer _model(String name) {
 }
 
 void main() {
+  for (final suffix in [false, true]) {
+    for (var i = 0; i < 8; i++) {
+      final flags = i.toRadixString(2).padLeft(3, '0');
+      test('BPE suffix=$suffix with whitespace flags $flags', () {
+        final t = _model('dummy', flags: flags, suffix: suffix);
+        final dummy = flags[0] == '1';
+        final fold = flags[1] == '1';
+        final space = flags[2] == '1' ? '▁' : ' ';
+        final content = fold ? 'a' : '${space}a$space';
+        final expected = !dummy
+            ? content
+            : suffix
+            ? '$content$space'
+            : '$space$content';
+        final lo = fold ? 1 : 0;
+        final hi = fold ? 2 : 3;
+        for (final tk in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+          expect(tk.normalizer.normalize(' a '), expected);
+          final e = tk.encode(' a ');
+          expect(e.ids, expected.split('').map(tk.vocab.pieceToId));
+          expect(e.offsets, [
+            if (dummy && !suffix) (lo, lo),
+            if (!fold) (0, 1),
+            (1, 2),
+            if (!fold) (2, 3),
+            if (dummy && suffix) (hi, hi),
+          ]);
+          expect(tk.encode('').ids, isEmpty);
+          if (fold) expect(tk.encode('  ').ids, isEmpty);
+        }
+      });
+    }
+  }
+  test('suffix follows trimming and survives worker reconstruction', () async {
+    final t = _model('udspace', suffix: true);
+    expect(t.normalizer.normalize('a  '), 'a▁');
+    expect(t.encode('a  ').offsets, [(0, 1), (1, 1)]);
+    expect(t.encode('\u0001').offsets, [(1, 1)]);
+    expect(t.encode('  ').offsets, [(2, 2)]);
+    final batch = await t.encodeBatchParallel(
+      List.filled(8, 'a  '),
+      numWorkers: 2,
+    );
+    for (final e in batch) {
+      expect(e.ids, t.encode('a  ').ids);
+      expect(e.offsets, [(0, 1), (1, 1)]);
+    }
+  });
+  test('a charsmap match may consume a later user-defined mark', () {
+    final t = _model('udspace');
+    for (final tk in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+      expect(tk.normalizer.normalize('e\u0301'), '▁é');
+      expect(tk.encode('e\u0301').offsets, [(0, 0), (0, 2)]);
+      expect(tk.normalizer.normalize('\u0301'), '▁\u0301');
+    }
+  });
   // sentencepiece 0.2.1 encode_as_immutable_proto, original rune offsets.
   for (final (name, input, text, ids, offsets) in [
     ('dummy', ' hello', '▁▁hello', [33, 30, 26], [(0, 0), (0, 3), (3, 6)]),
@@ -164,6 +240,14 @@ void main() {
     final t = TokenizerJsonLoader.fromJsonString(jsonEncode(legacy));
     expect(t.normalizer.normalize('hello\tworld'), 'hello▁world');
     expect(t.encode('😀😀').ids, [0, 0]);
+    for (final value in [true, 'true']) {
+      json['treat_whitespace_as_suffix'] = value;
+      expect(
+        () => TokenizerJsonLoader.fromJsonString(jsonEncode(json)),
+        throwsFormatException,
+      );
+    }
+    json.remove('treat_whitespace_as_suffix');
     json['native_bpe'] = 'true';
     expect(
       () => TokenizerJsonLoader.fromJsonString(jsonEncode(json)),

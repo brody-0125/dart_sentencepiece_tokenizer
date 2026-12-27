@@ -597,7 +597,10 @@ If you prepend a space to compensate for a missing dummy prefix, remove
 that workaround. With `add_dummy_prefix` enabled and
 `remove_extra_whitespaces` disabled, `" hello"` now becomes `▁▁hello`
 when spaces are escaped. An extra space in application code would add a
-third marker.
+third marker. Models with `treat_whitespace_as_suffix` enabled put the
+dummy marker at the end instead. After trimming, a standalone dummy
+suffix has a zero-width span at the start of the trimmed whitespace,
+or at the end of the input if nothing was trimmed.
 
 Whitespace folding only affects ASCII spaces after character mapping.
 An identity map preserves tabs and newlines. Without byte fallback,
@@ -612,12 +615,13 @@ at the same original rune position, so the first can have a zero-width
 span.
 
 Both BPE implementations preserve the longest model-defined `USER_DEFINED`
-match. Native character mapping skips those literal spans. Whitespace
+match. Native BPE checks for a symbol at the current position before
+applying a character mapping. A mapping that starts earlier can consume
+a later symbol, such as a combining accent in `e\u0301`. Whitespace
 normalization still applies to the whole input, and BPE matches symbols in
 the resulting normalized text. A piece containing a literal space therefore
 cannot match an escaped `▁` unless the vocabulary uses that spelling.
-Custom multi-character charsmap rules spanning a protected boundary are
-not applied across it. Runtime additions and Hugging Face added tokens
+Runtime additions and Hugging Face added tokens
 keep their existing matching rules.
 
 ### JSON snapshot compatibility

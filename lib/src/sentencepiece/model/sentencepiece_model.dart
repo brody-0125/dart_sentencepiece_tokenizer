@@ -135,6 +135,7 @@ class SentencePieceModelLoader {
     String eosPiece = '</s>';
     String padPiece = '<pad>';
     bool byteFallback = false;
+    bool treatWhitespaceAsSuffix = false;
 
     while (reader.hasMore) {
       final tag = reader.readTag();
@@ -152,6 +153,12 @@ class SentencePieceModelLoader {
         case 4: // vocab_size
           if (wireType == WireType.varint) {
             vocabSize = reader.readVarint();
+          } else {
+            reader.skipField(tag);
+          }
+        case 24: // treat_whitespace_as_suffix
+          if (wireType == WireType.varint) {
+            treatWhitespaceAsSuffix = reader.readBool();
           } else {
             reader.skipField(tag);
           }
@@ -228,6 +235,7 @@ class SentencePieceModelLoader {
       byteFallback: byteFallback,
       nativeUnigram: modelType == ModelType.unigram,
       nativeBpe: modelType == ModelType.bpe,
+      treatWhitespaceAsSuffix: treatWhitespaceAsSuffix,
       fuseUnk: modelType == ModelType.unigram && !byteFallback,
     );
   }

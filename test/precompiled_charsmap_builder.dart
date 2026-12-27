@@ -103,6 +103,8 @@ Uint32List _buildDartsArray(Map<List<int>, int> entries) {
     }
   }
 
+  // Reserve the root before selecting its base (1 XOR 0x01 is 0).
+  used[0] = true;
   buildNode(root, 0, 0);
 
   var lastUsed = array.length - 1;

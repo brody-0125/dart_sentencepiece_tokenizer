@@ -101,6 +101,7 @@ class TrainerSpec {
 
   /// Only protobuf BPE models and their new snapshots use native spacing.
   final bool nativeBpe;
+  final bool treatWhitespaceAsSuffix;
   final HfUnigramDecoder? hfUnigramDecoder;
 
   const TrainerSpec({
@@ -119,6 +120,7 @@ class TrainerSpec {
     this.fuseUnk = false,
     this.nativeUnigram = false,
     this.nativeBpe = false,
+    this.treatWhitespaceAsSuffix = false,
     this.hfUnigramDecoder,
   });
 
