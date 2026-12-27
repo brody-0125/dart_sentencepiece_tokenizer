@@ -430,9 +430,8 @@ void main() {
     });
   });
 
-  test(
-    'SentencePieceTokenizer.fromBytes rejects a negative field length',
-    () async {
+  group('SentencePieceTokenizer.fromBytes', () {
+    test('rejects a negative field length', () async {
       // A synchronous loop would block the test runner's own timeout.
       final result = ReceivePort();
       addTearDown(result.close);
@@ -450,8 +449,8 @@ void main() {
         await result.first.timeout(const Duration(seconds: 5)),
         isA<StateError>(),
       );
-    },
-  );
+    });
+  });
 
   group('SentencePieceTokenizer input validation', () {
     late SentencePieceTokenizer tokenizer;
