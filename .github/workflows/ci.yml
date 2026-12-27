@@ -59,3 +59,12 @@ jobs:
       - run: dart test test/huggingface_network_test.dart
         env:
           RUN_HF_NETWORK_TESTS: "1"
+      - name: Verify pinned EmbeddingGemma vocabulary and BPE corpus
+        env:
+          FIXTURE_ROOT: https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages
+          EMBEDDINGGEMMA_MODEL: ${{ runner.temp }}/sentencepiece.model
+          EMBEDDINGGEMMA_CORPUS: ${{ runner.temp }}/eg1_sentencepiece_reference.json
+        run: |
+          curl -fsSL --retry 3 "$FIXTURE_ROOT/flutter_edge_ai/example/assets/models/sentencepiece.model" -o "$EMBEDDINGGEMMA_MODEL"
+          curl -fsSL --retry 3 "$FIXTURE_ROOT/flutter_edge_ai_embeddings/test/fixtures/eg1_sentencepiece_reference.json" -o "$EMBEDDINGGEMMA_CORPUS"
+          dart test -j 1 test/protobuf_string_test.dart test/user_defined_bpe_test.dart

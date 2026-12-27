@@ -561,7 +561,13 @@ the additions to preserve their origin.
 To run the EmbeddingGemma BPE regression, set `EMBEDDINGGEMMA_MODEL` to
 the [model](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai/example/assets/models/sentencepiece.model)
 and `EMBEDDINGGEMMA_CORPUS` to the [reference JSON](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai_embeddings/test/fixtures/eg1_sentencepiece_reference.json).
-Use the original file bytes. The test verifies both SHA-256 digests.
+Use the original file bytes. The network CI job checks both SHA-256 digests,
+the full 262,144-piece vocabulary and all 501 reference rows. To repeat
+the checks after setting both paths, run
+
+```bash
+dart test -j 1 test/protobuf_string_test.dart test/user_defined_bpe_test.dart
+```
 
 ```bash
 # Run the default tests
