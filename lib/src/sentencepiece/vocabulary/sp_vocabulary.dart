@@ -15,6 +15,7 @@ class SpVocabulary {
   final Int32List? _byteToId;
 
   final bool nativeUnigram;
+  final bool nativeBpe;
   final HfUnigramDecoder? hfUnigramDecoder;
   final int unkId;
   int bosId;
@@ -40,6 +41,7 @@ class SpVocabulary {
     required Trie? userDefined,
     Int32List? byteToId,
     required this.nativeUnigram,
+    required this.nativeBpe,
     required this.hfUnigramDecoder,
     required this.unkId,
     required this.bosId,
@@ -125,6 +127,7 @@ class SpVocabulary {
       userDefined: userDefined,
       byteToId: byteToId,
       nativeUnigram: nativeUnigram,
+      nativeBpe: spec.isBpe && spec.nativeBpe,
       hfUnigramDecoder: spec.hfUnigramDecoder,
       unkId: unkId,
       bosId: spec.bosId,
@@ -160,8 +163,43 @@ class SpVocabulary {
     }
   }
 
+  bool get fuseBpeUnknowns => nativeBpe && !hasByteFallback;
+
+  List<int> tokenizeBpe(
+    String text,
+    List<int> Function(String) merge, {
+    void Function(int id, int start, int end)? emit,
+  }) {
+    assert(emit == null || fuseBpeUnknowns);
+    final ids = _mergeBpe(text, merge);
+    if (!fuseBpeUnknowns) return ids;
+
+    // A preserved CRLF or tab run can produce consecutive unknowns.
+    // Count each unknown as one input rune, even when the input starts
+    // with the literal spelling of the unknown label.
+    var write = 0;
+    var cursor = 0;
+    for (var i = 0; i < ids.length;) {
+      final start = i;
+      final id = ids[i++];
+      if (id == unkId) {
+        while (i < ids.length && ids[i] == unkId) {
+          i++;
+        }
+      }
+      ids[write++] = id;
+      if (emit != null) {
+        final width = id == unkId ? i - start : idToPiece(id).runes.length;
+        emit(id, cursor, cursor + width);
+        cursor += width;
+      }
+    }
+    ids.length = write;
+    return ids;
+  }
+
   /// Frozen pieces are never candidates for a merge in either direction.
-  List<int> tokenizeBpe(String text, List<int> Function(String) merge) {
+  List<int> _mergeBpe(String text, List<int> Function(String) merge) {
     if (_userDefined == null) return merge(text);
     final ids = <int>[];
     var start = 0;

@@ -131,17 +131,19 @@ void main() {
     expect(t.normalizer.normalize('a▁ b'), '▁a▁▁b');
     expect(t.normalizer.normalize('a▁ '), '▁a');
   });
-  test('native BPE retains its prefix and literal marker behavior', () {
-    for (final flags in ['101', '111']) {
+  // The same whitespace flags on protobuf BPE now follow SentencePiece.
+  for (final flags in cases.keys) {
+    test('native BPE whitespace $flags', () {
       final bpe = _model(flags, bpe: true);
-      expect(bpe.normalizer.normalize(' a▁'), '▁a▁');
-      expect(
-        bpe.normalizer.normalize('a\tb'),
-        flags == '111' ? '▁a▁b' : '▁a\tb',
-      );
-      expect(bpe.encode(' a▁', addSpecialTokens: false).ids, [5, 3, 5]);
-    }
-  });
+      final (text, ids, spans) = cases[flags]!;
+      const input = ' 中中▁▁';
+      expect(bpe.normalizer.normalize(input), text);
+      final e = bpe.encode(input, addSpecialTokens: false);
+      expect(e.ids, ids);
+      expect(e.offsets, spans);
+      expect(bpe.normalizer.normalize('a\tb'), endsWith('a\tb'));
+    });
+  }
   for (final type in ['Unigram', 'BPE']) {
     test('HF $type keeps existing space and marker handling', () {
       final hf = HuggingFaceTokenizerLoader.fromJsonString(

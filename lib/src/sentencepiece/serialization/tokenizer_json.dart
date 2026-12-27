@@ -92,6 +92,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
       'byte_fallback': vocab.hasByteFallback,
       'fuse_unk': fuseUnknownTokens,
       if (vocab.nativeUnigram) 'native_unigram': true,
+      if (vocab.nativeBpe) 'native_bpe': true,
       if (vocab.hfUnigramDecoder case final decoder?)
         'hf_unigram_decoder': decoder.name,
       if (addedTokenRules.isNotEmpty)
@@ -317,6 +318,14 @@ class TokenizerJsonLoader {
       }
     }
 
+    final nativeBpe = data['native_bpe'] ?? false;
+    if (nativeBpe is! bool ||
+        (nativeBpe &&
+            (modelType != ModelType.bpe ||
+                operations.isNotEmpty ||
+                preTokenizer != null))) {
+      throw const FormatException('Invalid native_bpe flag');
+    }
     final nativeUnigram = data['native_unigram'] ?? false;
     if (nativeUnigram is! bool ||
         (nativeUnigram && modelType != ModelType.unigram)) {
@@ -390,6 +399,7 @@ class TokenizerJsonLoader {
         padPiece: padData['piece'] as String,
         byteFallback: byteFallback,
         nativeUnigram: nativeUnigram,
+        nativeBpe: nativeBpe,
         hfUnigramDecoder: decoder,
         fuseUnk: data['fuse_unk'] as bool? ?? false,
       ),

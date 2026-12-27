@@ -133,10 +133,11 @@ class SentencePieceTokenizer {
   /// Access the configured pre-tokenizer, when the source JSON defines one.
   PreTokenizerSpec? get preTokenizer => _preTokenizer;
 
-  /// Whether this Unigram model fuses consecutive unknown tokens.
+  /// Whether this model fuses consecutive unknown tokens.
   bool get fuseUnknownTokens {
     final algorithm = _algorithm;
-    return algorithm is UnigramAlgorithm && algorithm.fuseUnk;
+    return vocab.fuseBpeUnknowns ||
+        (algorithm is UnigramAlgorithm && algorithm.fuseUnk);
   }
 
   SpPaddingConfig? _paddingConfig;
@@ -192,6 +193,7 @@ class SentencePieceTokenizer {
     final normalizer = SpNormalizer.fromSpec(
       model.normalizerSpec,
       nativeUnigram: vocab.nativeUnigram,
+      nativeBpe: vocab.nativeBpe,
       userDefinedMatches: model.trainerSpec.isBpe
           ? vocab.userDefinedMatches
           : null,
@@ -1099,7 +1101,12 @@ class SentencePieceTokenizer {
         continue;
       }
 
-      // BPE returns IDs only. Track the remaining bytes of each source rune.
+      if (algorithm is BpeAlgorithm && vocab.fuseBpeUnknowns) {
+        algorithm.tokenize(chunk.text, emit: append);
+        continue;
+      }
+
+      // Track the remaining bytes of each source rune for byte fallback.
       final chars = chunk.text.runes.toList();
       var cursor = 0;
       var remainingBytes = 0;
@@ -1261,12 +1268,10 @@ class SentencePieceTokenizer {
 
   List<_PipelineChunk> _buildPipelineChunks(String original) {
     final spec = _preTokenizer;
-    if (_algorithm is UnigramAlgorithm &&
+    if ((_algorithm is UnigramAlgorithm || _normalizer.nativeBpe) &&
         spec == null &&
         _normalizer.operations.isEmpty) {
-      final (text, alignment) = _normalizer.normalizeUnigramWithAlignment(
-        original,
-      );
+      final (text, alignment) = _normalizer.normalizeWithAlignment(original);
       return [_PipelineChunk(text: text, alignment: alignment, wordId: null)];
     }
     final normalized = _normalizer.normalize(original);
@@ -1600,6 +1605,7 @@ class _SerializableModelData {
   final String padPiece;
   final bool byteFallback;
   final bool nativeUnigram;
+  final bool nativeBpe;
   final HfUnigramDecoder? hfUnigramDecoder;
   final bool fuseUnk;
   final ModelType modelType;
@@ -1633,6 +1639,7 @@ class _SerializableModelData {
     required this.padPiece,
     required this.byteFallback,
     required this.nativeUnigram,
+    required this.nativeBpe,
     required this.hfUnigramDecoder,
     required this.fuseUnk,
     required this.modelType,
@@ -1680,6 +1687,7 @@ class _SerializableModelData {
       padPiece: tokenizer.vocab.padPiece,
       byteFallback: tokenizer.vocab.hasByteFallback,
       nativeUnigram: tokenizer.vocab.nativeUnigram,
+      nativeBpe: tokenizer.vocab.nativeBpe,
       hfUnigramDecoder: tokenizer.vocab.hfUnigramDecoder,
       fuseUnk: tokenizer.fuseUnknownTokens,
       modelType: tokenizer.modelType,
@@ -1766,6 +1774,7 @@ class _SerializableModelData {
         padPiece: padPiece,
         byteFallback: byteFallback,
         nativeUnigram: nativeUnigram,
+        nativeBpe: nativeBpe,
         hfUnigramDecoder: hfUnigramDecoder,
         fuseUnk: fuseUnk,
       ),

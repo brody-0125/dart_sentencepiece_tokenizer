@@ -227,6 +227,7 @@ class SentencePieceModelLoader {
       padPiece: padPiece,
       byteFallback: byteFallback,
       nativeUnigram: modelType == ModelType.unigram,
+      nativeBpe: modelType == ModelType.bpe,
       fuseUnk: modelType == ModelType.unigram && !byteFallback,
     );
   }

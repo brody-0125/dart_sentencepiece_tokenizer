@@ -24,7 +24,10 @@ class BpeAlgorithm implements TokenizationAlgorithm {
   BpeAlgorithm({required this.vocab, this.byteFallback = false});
 
   @override
-  List<int> tokenize(String text) => vocab.tokenizeBpe(text, _merge);
+  List<int> tokenize(
+    String text, {
+    void Function(int id, int start, int end)? emit,
+  }) => vocab.tokenizeBpe(text, _merge, emit: emit);
 
   List<int> _merge(String text) {
     if (text.isEmpty) return [];
