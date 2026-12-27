@@ -178,9 +178,11 @@ class ProtobufReader {
     // Count the opening tag already consumed by skipField.
     const maxGroupDepth = 100;
     var depth = 1;
-    while (depth > 0 && hasMore) {
+    while (depth > 0) {
       final tag = readTag();
-      if (tag == null) break;
+      if (tag == null) {
+        throw StateError('Unexpected end of data while skipping group');
+      }
 
       final (_, wireType) = tag;
       switch (wireType) {

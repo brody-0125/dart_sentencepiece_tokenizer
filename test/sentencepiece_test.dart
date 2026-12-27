@@ -39,6 +39,17 @@ void main() {
       expect(reader.readVarint(), 9);
     });
 
+    test('accepts a group ending exactly at EOF', () {
+      final reader = ProtobufReader(Uint8List.fromList([startGroup, endGroup]));
+      reader.skipField(reader.readTag()!.$2);
+      expect(reader.remaining, 0);
+    });
+
+    test('rejects EOF immediately after a group starts', () {
+      final reader = ProtobufReader(Uint8List.fromList([startGroup]));
+      expect(() => reader.skipField(reader.readTag()!.$2), throwsStateError);
+    });
+
     test('rejects a 101st nested group', () {
       final reader = ProtobufReader(
         Uint8List.fromList([
@@ -479,6 +490,11 @@ void main() {
         await result.first.timeout(const Duration(seconds: 5)),
         isA<StateError>(),
       );
+    });
+
+    test('rejects EOF after only the inner group closes', () {
+      const bytes = [startGroup, startGroup, endGroup];
+      expect(() => SentencePieceTokenizer.fromBytes(bytes), throwsStateError);
     });
 
     test('rejects deeply nested groups without overflowing the stack', () {
