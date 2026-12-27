@@ -1031,22 +1031,40 @@ class SentencePieceTokenizer {
 
   List<_TokenizedPiece> _tokenizeWithoutAddedTokens(String original) {
     final normalized = _normalizer.normalize(original);
-    final alignment = _alignNormalizedText(original, normalized);
-    final chunks = _buildPipelineChunks(normalized, alignment: alignment);
+    final chunks = _buildPipelineChunks(original, normalized);
     final result = <_TokenizedPiece>[];
 
     for (final chunk in chunks) {
       final ids = _algorithm.tokenize(chunk.text);
       final chars = chunk.text.runes.toList();
       var cursor = 0;
+      var remainingBytes = 0;
       for (final id in ids) {
         final token = vocab.idToPiece(id);
-        final tokenChars = token.runes.toList();
-        final start = cursor;
-        if (_startsWith(chars, cursor, tokenChars)) {
-          cursor += tokenChars.length;
-        } else if (cursor < chars.length) {
-          cursor++;
+        var start = cursor;
+        final fallback =
+            vocab.hasByteFallback && (vocab.isByteToken(id) || vocab.isUnk(id));
+        if (remainingBytes > 0 && fallback) {
+          start = cursor - 1;
+          remainingBytes--;
+        } else {
+          remainingBytes = 0;
+          final tokenChars = token.runes.toList();
+          if (_startsWith(chars, cursor, tokenChars)) {
+            cursor += tokenChars.length;
+          } else if (cursor < chars.length) {
+            // Count UTF-8 bytes from the source rune. A missing byte token
+            // can be emitted as UNK, so the token value alone is insufficient.
+            if (fallback) {
+              remainingBytes = switch (chars[cursor]) {
+                <= 0x7f => 0,
+                <= 0x7ff => 1,
+                <= 0xffff => 2,
+                _ => 3,
+              };
+            }
+            cursor++;
+          }
         }
         final end = cursor;
         result.add(
@@ -1194,12 +1212,12 @@ class SentencePieceTokenizer {
   }
 
   List<_PipelineChunk> _buildPipelineChunks(
-    String normalized, {
-    List<(int, int)?>? alignment,
-  }) {
+    String original,
+    String normalized,
+  ) {
     final spec = _preTokenizer;
     final chars = normalized.runes.toList();
-    final source = alignment ?? List<(int, int)?>.filled(chars.length, null);
+    final source = _alignNormalizedText(original, normalized, chars);
     if (spec == null) {
       return [
         _PipelineChunk(text: normalized, alignment: source, wordId: null),
@@ -1341,21 +1359,54 @@ class SentencePieceTokenizer {
     return chunks;
   }
 
-  List<(int, int)?> _alignNormalizedText(String original, String normalized) {
+  List<(int, int)?> _alignNormalizedText(
+    String original,
+    String normalized,
+    List<int> target,
+  ) {
+    // Without a charsmap or whitespace folding, escaping spaces is one-to-one.
+    // Only the optional dummy prefix can change the length (by one BMP char).
+    if (original == normalized ||
+        (!_normalizer.hasCharsmap &&
+            !_normalizer.removeExtraWhitespaces &&
+            _normalizer.operations.isEmpty)) {
+      final prefixLength = normalized.length - original.length;
+      final runeCount = target.length - prefixLength;
+      return [
+        if (prefixLength == 1) null,
+        for (var i = 0; i < runeCount; i++) (i, i + 1),
+      ];
+    }
+
     final source = original.runes.toList();
     final result = <(int, int)?>[];
     var cursor = 0;
     (int, int)? previous;
 
-    for (final rune in normalized.runes) {
+    for (var i = 0; i < target.length; i++) {
+      final rune = target[i];
       if (_isWhitespaceRune(rune)) {
         if (cursor < source.length && _isWhitespaceRune(source[cursor])) {
           var end = cursor + 1;
           while (end < source.length && _isWhitespaceRune(source[end])) {
             end++;
           }
-          previous = (cursor, end);
-          result.add(previous);
+          // A charsmap may change a nearby letter but preserve all spaces.
+          // Keep individual spans unless normalization folded the run.
+          var next = i + 1;
+          while (next < target.length && _isWhitespaceRune(target[next])) {
+            next++;
+          }
+          if (next - i == end - cursor) {
+            for (var j = cursor; j < end; j++) {
+              previous = (j, j + 1);
+              result.add(previous);
+            }
+            i = next - 1;
+          } else {
+            previous = (cursor, end);
+            result.add(previous);
+          }
           cursor = end;
         } else {
           result.add(null);
@@ -1392,10 +1443,10 @@ class SentencePieceTokenizer {
   }) {
     final spans = <(int, int)>[];
     for (var i = start; i < end && i < alignment.length; i++) {
-      if (!includeLeadingMarker && i < start + leadingMarkerLength) continue;
+      if (!includeLeadingMarker && i < leadingMarkerLength) continue;
       final span = alignment[i];
       if (span != null) {
-        if (includeLeadingMarker && i < start + leadingMarkerLength) {
+        if (includeLeadingMarker && i < leadingMarkerLength) {
           spans.add((span.$2 - 1, span.$2));
         } else {
           spans.add(span);
