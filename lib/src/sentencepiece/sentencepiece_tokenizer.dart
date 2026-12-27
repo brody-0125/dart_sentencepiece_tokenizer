@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -7,6 +6,7 @@ import '../encoding.dart';
 import 'algorithm/bpe_algorithm.dart';
 import 'algorithm/tokenization_algorithm.dart';
 import 'algorithm/unigram_algorithm.dart';
+import 'literal_utf8.dart';
 import 'model/model_proto.dart';
 import 'model/sentencepiece_model.dart';
 import 'normalizer/sp_normalizer.dart';
@@ -748,15 +748,7 @@ class SentencePieceTokenizer {
 
     void flushBytes() {
       if (bytes.isEmpty) return;
-      // Dart strips a leading UTF-8 BOM. A token run is part of the text,
-      // so U+FEFF at the start of a run is still content.
-      if (bytes.length >= 3 &&
-          bytes[0] == 0xef &&
-          bytes[1] == 0xbb &&
-          bytes[2] == 0xbf) {
-        buffer.writeCharCode(0xfeff);
-      }
-      buffer.write(utf8.decode(bytes, allowMalformed: true));
+      buffer.write(decodeLiteralUtf8(bytes));
       bytes.clear();
     }
 

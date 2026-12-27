@@ -1,5 +1,6 @@
-import 'dart:convert';
 import 'dart:typed_data';
+
+import '../literal_utf8.dart';
 
 /// Wire types in Protocol Buffers encoding.
 class WireType {
@@ -138,10 +139,7 @@ class ProtobufReader {
     return bytes;
   }
 
-  String readString() {
-    final bytes = readBytes();
-    return utf8.decode(bytes, allowMalformed: true);
-  }
+  String readString() => decodeLiteralUtf8(readBytes());
 
   bool readBool() => readVarint() != 0;
 
