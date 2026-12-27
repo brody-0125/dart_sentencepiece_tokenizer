@@ -41,6 +41,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
   }
 
   Map<String, dynamic> _toJsonMap() {
+    final addedIds = vocab.getAddedVocab().values.toList();
     return {
       'version': kTokenizerJsonVersion,
       'model_type': modelType.name,
@@ -48,6 +49,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
         'pieces': vocab.pieces,
         'scores': vocab.scores.toList(),
         'types': List.generate(vocab.size, (i) => vocab.getType(i).value),
+        if (addedIds.isNotEmpty) 'added_ids': addedIds,
       },
       'special_tokens': {
         'unk': {'id': vocab.unkId, 'piece': vocab.unkPiece},
@@ -299,14 +301,35 @@ class TokenizerJsonLoader {
       }
     }
 
-    // Build model pieces
+    // Older snapshots have no provenance. Keep their type 4 pieces native.
+    final addedIds = <int>{};
+    final rawAddedIds = vocabData['added_ids'];
+    if (rawAddedIds != null) {
+      if (rawAddedIds is! List) {
+        throw const FormatException('Invalid vocab.added_ids');
+      }
+      for (final id in rawAddedIds) {
+        if (id is! int ||
+            id < 0 ||
+            id >= pieces.length ||
+            (types[id] != PieceType.userDefined.value &&
+                types[id] != PieceType.control.value)) {
+          throw const FormatException('Invalid added token ID or type');
+        }
+        addedIds.add(id);
+      }
+    }
+
+    // Build the frozen-symbol trie before restoring runtime additions.
     final modelPieces = <SentencePiece>[];
     for (var i = 0; i < pieces.length; i++) {
       modelPieces.add(
         SentencePiece(
           piece: pieces[i],
           score: scores[i],
-          type: PieceType.fromValue(types[i]),
+          type: addedIds.contains(i)
+              ? PieceType.normal
+              : PieceType.fromValue(types[i]),
         ),
       );
     }
@@ -343,6 +366,18 @@ class TokenizerJsonLoader {
     );
 
     // Create tokenizer using internal factory
-    return SentencePieceTokenizer.fromModel(model, config: finalConfig);
+    final tokenizer = SentencePieceTokenizer.fromModel(
+      model,
+      config: finalConfig,
+    );
+    for (final id in addedIds) {
+      tokenizer.vocab.addTokenAtId(
+        pieces[id],
+        id,
+        score: scores[id],
+        special: types[id] == PieceType.control.value,
+      );
+    }
+    return tokenizer;
   }
 }

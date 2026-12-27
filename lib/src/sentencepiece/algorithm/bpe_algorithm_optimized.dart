@@ -125,7 +125,9 @@ class BpeAlgorithmOptimized implements TokenizationAlgorithm {
   BpeAlgorithmOptimized({required this.vocab, this.byteFallback = false});
 
   @override
-  List<int> tokenize(String text) {
+  List<int> tokenize(String text) => vocab.tokenizeBpe(text, _merge);
+
+  List<int> _merge(String text) {
     if (text.isEmpty) return [];
 
     // Reset version counters
@@ -158,7 +160,10 @@ class BpeAlgorithmOptimized implements TokenizationAlgorithm {
       // Skip stale entries (node was already merged)
       if (!_isValidPair(best)) continue;
 
-      // Perform the merge
+      // Discard pairs starting at the removed node or ending at the
+      // changed node. Otherwise a stale pair can overwrite a newer merge.
+      _nodeVersions.remove(best.left.next!.index);
+      if (best.left.prev != null) _incrementVersion(best.left.prev!.index);
       _applyMerge(best.left, best.merged);
 
       // Invalidate old pairs involving this node or its former neighbor

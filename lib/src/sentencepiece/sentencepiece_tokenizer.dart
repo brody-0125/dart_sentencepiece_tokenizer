@@ -187,7 +187,10 @@ class SentencePieceTokenizer {
     List<SpAddedToken> addedTokens = const [],
   }) {
     final vocab = SpVocabulary.fromModel(model);
-    final normalizer = SpNormalizer.fromSpec(model.normalizerSpec);
+    final normalizer = SpNormalizer.fromSpec(
+      model.normalizerSpec,
+      userDefinedMatches: vocab.userDefinedMatches,
+    );
     final algorithm = _createAlgorithm(model, vocab);
 
     return SentencePieceTokenizer._(
@@ -1614,10 +1617,16 @@ class _SerializableModelData {
     return _SerializableModelData(
       pieces: tokenizer.vocab.pieces,
       scores: tokenizer.vocab.scores.toList(),
-      types: List.generate(
-        tokenizer.vocab.size,
-        (i) => tokenizer.vocab.getType(i).value,
-      ),
+      types: List.generate(tokenizer.vocab.size, (i) {
+        final type = tokenizer.vocab.getType(i);
+        // A worker reconstructs the model from this list. Runtime additions
+        // must not become native frozen symbols during that reconstruction.
+        if (type == PieceType.userDefined &&
+            tokenizer.vocab.isAddedTokenId(i)) {
+          return PieceType.normal.value;
+        }
+        return type.value;
+      }),
       unkId: tokenizer.vocab.unkId,
       bosId: tokenizer.vocab.bosId,
       eosId: tokenizer.vocab.eosId,
