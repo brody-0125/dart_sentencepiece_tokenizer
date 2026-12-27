@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.3] - 2026-12-27
+
+### Fixed
+
+- Unigram now emits fallback bytes in UTF-8 order, which may change token IDs
+  for multibyte characters. `decode()` and `TextStreamer` now reconstruct
+  characters from consecutive byte tokens (#59).
+- Both BPE implementations now keep the longest matching native `USER_DEFINED`
+  symbol intact. The optimized implementation also discards stale merge
+  candidates, so token IDs may change even for plain text (#60).
+- The binary `.model` reader now preserves a literal leading `U+FEFF` in
+  protobuf strings, including vocabulary pieces (#61).
+- The binary `.model` reader now rejects protobuf tags with field numbers
+  outside the range 1–536870911 (#62).
+
+### Changed
+
+- JSON snapshots now record tokens added at runtime in `vocab.added_ids`.
+  Older snapshots treat all type 4 pieces as model-defined. If you added
+  tokens at runtime, reload the original model, reapply the additions, and
+  save a new snapshot to preserve their matching behavior (#60).
+
 ## [1.4.2] - 2026-12-27
 
 ### Fixed
