@@ -550,6 +550,12 @@ Custom multi-character charsmap rules spanning a protected boundary are
 not applied across it. Runtime additions and Hugging Face added tokens
 keep their existing matching rules.
 
+New JSON snapshots record runtime additions in `vocab.added_ids`. Older
+snapshots do not distinguish them from native type 4 pieces. When loading
+those files, type 4 pieces are treated as model-defined. If an older snapshot
+includes runtime additions, recreate it from the original model and reapply
+the additions to preserve their origin.
+
 ## Testing
 
 To run the EmbeddingGemma BPE regression, set `EMBEDDINGGEMMA_MODEL` to

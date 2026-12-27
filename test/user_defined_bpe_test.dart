@@ -151,6 +151,75 @@ void main() {
       }
     },
   );
+  test('JSON preserves native symbols and runtime additions separately', () {
+    final original = _build();
+    original.addTokens(['<x>']);
+    original.addSpecialTokens({'mask_token': '<mask>'});
+    final restored = TokenizerJsonLoader.fromJsonString(original.toJson());
+    expect(restored.getAddedVocab(), original.getAddedVocab());
+    expect(restored.isAddedToken('<a>'), isFalse);
+    expect(restored.isAddedToken('<x>'), isTrue);
+    for (final m in [original, restored]) {
+      final e = m.encode('<x><a>', addSpecialTokens: false);
+      expect(e.ids, [4, 3, 6, 7]);
+      expect(e.offsets, [(0, 1), (1, 2), (2, 3), (3, 6)]);
+    }
+    expect(
+      TokenizerJsonLoader.fromJsonString(restored.toJson()).getAddedVocab(),
+      original.getAddedVocab(),
+    );
+  });
+
+  test('legacy JSON keeps native type 4 pieces frozen', () {
+    final json = jsonDecode(_build().toJson());
+    json['vocab'].remove('added_ids');
+    final restored = TokenizerJsonLoader.fromJsonString(jsonEncode(json));
+    expect(restored.encode('x<a>', addSpecialTokens: false).ids, [3, 7]);
+  });
+
+  test('rejects invalid runtime token metadata', () {
+    final json = jsonDecode(_build().toJson());
+    for (final invalid in [
+      'x',
+      [-1],
+      [24],
+      [3],
+      ['7'],
+    ]) {
+      json['vocab']['added_ids'] = invalid;
+      expect(
+        () => TokenizerJsonLoader.fromJsonString(jsonEncode(json)),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('charsmap preserves literal U+FEFF after a frozen symbol', () {
+    final mapped = SentencePieceTokenizer.fromModel(
+      SentencePieceModel(
+        pieces: [
+          const SentencePiece(piece: '<unk>', type: PieceType.unknown),
+          const SentencePiece(piece: '<s>', type: PieceType.control),
+          const SentencePiece(piece: '</s>', type: PieceType.control),
+          const SentencePiece(piece: '<a>', type: PieceType.userDefined),
+          const SentencePiece(piece: 'a'),
+        ],
+        trainerSpec: const TrainerSpec(modelType: ModelType.bpe),
+        normalizerSpec: NormalizerSpec(
+          addDummyPrefix: false,
+          removeExtraWhitespaces: false,
+          precompiledCharsmap: buildPrecompiledCharsmapBlob({'A': 'a'}),
+        ),
+      ),
+    );
+    final e = mapped.encode('<a>\ufeffA', addSpecialTokens: false);
+    expect(e.ids, [3, 0, 4]);
+    expect(e.offsets, [(0, 3), (3, 4), (4, 5)]);
+    expect(
+      mapped.normalizer.normalize('x<a>\ufeff\ufeffA<a>'),
+      'x<a>\ufeff\ufeffa<a>',
+    );
+  });
   final model = Platform.environment['EMBEDDINGGEMMA_MODEL'];
   final corpus = Platform.environment['EMBEDDINGGEMMA_CORPUS'];
   test(
