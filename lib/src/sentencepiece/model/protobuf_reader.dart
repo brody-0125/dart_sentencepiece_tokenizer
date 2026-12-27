@@ -28,14 +28,19 @@ class ProtobufReader {
   (int fieldNumber, int wireType)? readTag() {
     if (!hasMore) return null;
 
-    final tag = readVarint();
+    final tag = _readVarint(isTag: true);
     final wireType = tag & 0x07;
     final fieldNumber = tag >> 3;
+    if (fieldNumber == 0) {
+      throw StateError('Protobuf field number zero is invalid');
+    }
 
     return (fieldNumber, wireType);
   }
 
-  int readVarint() {
+  int readVarint() => _readVarint(isTag: false);
+
+  int _readVarint({required bool isTag}) {
     var result = 0;
     var shift = 0;
 
@@ -45,7 +50,13 @@ class ProtobufReader {
       }
 
       final byte = _data[_position++];
-      result |= (byte & 0x7F) << shift;
+      final payload = byte & 0x7F;
+      // Tags have 29 field bits and 3 wire bits. Only four bits remain
+      // in the fifth byte. Reject overflow before a shift can truncate it.
+      if (isTag && shift >= 28 && payload > (shift == 28 ? 0x0f : 0)) {
+        throw StateError('Protobuf field number exceeds 536870911');
+      }
+      result |= payload << shift;
 
       if ((byte & 0x80) == 0) {
         break;
