@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -738,27 +739,41 @@ class SentencePieceTokenizer {
   }
 
   /// Decode token IDs back to text.
+  ///
+  /// Consecutive byte tokens form a UTF-8 sequence. Malformed or incomplete
+  /// sequences are decoded with replacement characters.
   String decode(List<int> ids, {bool skipSpecialTokens = true}) {
     final buffer = StringBuffer();
+    final bytes = <int>[];
+
+    void flushBytes() {
+      if (bytes.isEmpty) return;
+      // Dart strips a leading UTF-8 BOM. A token run is part of the text,
+      // so U+FEFF at the start of a run is still content.
+      if (bytes.length >= 3 &&
+          bytes[0] == 0xef &&
+          bytes[1] == 0xbb &&
+          bytes[2] == 0xbf) {
+        buffer.writeCharCode(0xfeff);
+      }
+      buffer.write(utf8.decode(bytes, allowMalformed: true));
+      bytes.clear();
+    }
 
     for (final id in ids) {
-      if (skipSpecialTokens && vocab.isSpecialToken(id)) {
+      final byte = vocab.byteTokenToValue(id);
+      if (byte != null) {
+        bytes.add(byte);
         continue;
       }
 
-      final piece = vocab.idToPiece(id);
-
-      // Handle byte tokens
-      if (vocab.isByteToken(id)) {
-        final byteValue = vocab.byteTokenToValue(id);
-        if (byteValue != null) {
-          buffer.writeCharCode(byteValue);
-        }
-        continue;
+      // Even a skipped token separates two independent byte runs.
+      flushBytes();
+      if (!skipSpecialTokens || !vocab.isSpecialToken(id)) {
+        buffer.write(vocab.idToPiece(id));
       }
-
-      buffer.write(piece);
     }
+    flushBytes();
 
     return _normalizer.denormalize(buffer.toString());
   }

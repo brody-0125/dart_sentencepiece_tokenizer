@@ -190,6 +190,11 @@ class TextStreamer implements BaseStreamer {
     // No safe boundary found - buffer until we find one
     // Unless we have a lot of text, then flush anyway
     if (unprintedText.length > 4) {
+      // The final replacement may be an unfinished UTF-8 character. Revisit
+      // it on the next put(), or emit it at end() if it stays incomplete.
+      if (unprintedText.endsWith('\uFFFD')) {
+        return unprintedText.substring(0, unprintedText.length - 1);
+      }
       return unprintedText;
     }
 

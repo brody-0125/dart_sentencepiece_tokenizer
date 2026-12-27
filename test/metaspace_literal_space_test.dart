@@ -98,13 +98,71 @@ const _golden = <(String, List<int>)>[
 ];
 
 void main() {
-  group('Metaspace source offsets (#45)', () {
+  group('Metaspace source offsets and byte fallback', () {
     final model = _miniMetaspaceBpe();
     model['model']['vocab'].addAll({
       '<0xC3>': 16, '<0xA9>': 17, // é
       '<0xF0>': 18, '<0x9F>': 19, '<0x98>': 20, // 😀 ends in 0x80
     });
     final tokenizer = HuggingFaceTokenizerLoader.fromMap(model);
+
+    group('UTF-8 decoding', () {
+      test('decodes known IDs independently of the encoder', () {
+        expect(tokenizer.decode([7, 16, 17, 6]), 'aéb');
+        expect(
+          tokenizer.decode([16, 17, 14, 15, 15, 18, 19, 20, 15]),
+          'é\u3000😀',
+        );
+        expect(tokenizer.decode([2, 16, 17, 1]), 'é');
+        expect(
+          tokenizer.decode([2, 16, 17, 1], skipSpecialTokens: false),
+          '<bos>é<eos>',
+        );
+      });
+
+      test('malformed runs stop at ordinary and skipped special tokens', () {
+        expect(tokenizer.decode([16, 6, 17]), '�b�');
+        expect(tokenizer.decode([16, 1, 17]), '��');
+        expect(
+          tokenizer.decode([16, 1, 17], skipSpecialTokens: false),
+          '�<eos>�',
+        );
+        expect(
+          tokenizer.decodeBatch([
+            [18, 19, 20],
+            [15],
+            [16, 17],
+            [],
+          ]),
+          ['�', '�', 'é', ''],
+        );
+      });
+
+      test('preserves U+FEFF inside text at a byte-run boundary', () {
+        final json = _miniMetaspaceBpe();
+        json['model']['vocab'].addAll({
+          '<0xEF>': 16,
+          '<0xBB>': 17,
+          '<0xBF>': 18,
+        });
+        final bom = HuggingFaceTokenizerLoader.fromMap(json);
+        expect(bom.decode([7, 16, 17, 18, 6]), 'a\ufeffb');
+      });
+
+      test(
+        'streams complete characters and flushes a truncated tail',
+        () async {
+          const ids = [7, 5, 5, 5, 18, 19, 20, 15, 16, 17, 6, 18, 19];
+          final chunks = await tokenizer
+              .decodeStream(Stream.fromIterable(ids))
+              .toList();
+          expect(chunks.join(), 'aaaa😀éb�');
+          final output = StringBuffer();
+          tokenizer.decodeWithCallback(ids, output.write);
+          expect(output.toString(), 'aaaa😀éb�');
+        },
+      );
+    });
 
     test('adjacent fallback runs keep their own spans and the suffix', () {
       const samples = ['\t', '\n', 'é', '\u00a0', '\u3000', '😀'];
@@ -121,6 +179,7 @@ void main() {
           expect(e.offsets, expected, reason: text.runes.toList().toString());
           expect(e.ids.last, 6);
           expect(e.wordIds, List.filled(expected.length, 0));
+          expect(tokenizer.decode(e.ids), text);
         }
       }
     });
@@ -151,7 +210,7 @@ void main() {
       expect(e.offsets, [(0, 1), (1, 2), (1, 2), (2, 3)]);
     });
 
-    test('Unigram fallback bytes share one source rune', () {
+    group('Unigram byte fallback', () {
       final json = _miniMetaspaceBpe();
       final vocab = model['model']['vocab'] as Map<String, int>;
       json['model'] = {
@@ -162,9 +221,44 @@ void main() {
         ],
       };
       final unigram = HuggingFaceTokenizerLoader.fromMap(json);
-      final e = unigram.encode('aéb', addSpecialTokens: false);
-      expect(e.ids.last, 6);
-      expect(e.offsets, [(0, 1), (1, 2), (1, 2), (2, 3)]);
+
+      test('preserves UTF-8 byte order and source spans', () {
+        final e = unigram.encode('aéb', addSpecialTokens: false);
+        expect(e.ids, [7, 16, 17, 6]);
+        expect(e.offsets, [(0, 1), (1, 2), (1, 2), (2, 3)]);
+      });
+
+      test('keeps adjacent fallback runs in UTF-8 order', () {
+        const samples = ['\t', 'é', '\u00a0', '\u3000', '😀'];
+        for (final left in samples) {
+          for (final right in samples) {
+            final text = 'a$left${right}b';
+            final e = unigram.encode(text, addSpecialTokens: false);
+            final reason = text.runes.toList().toString();
+            expect(e.ids, [
+              7,
+              for (final byte in utf8.encode(left + right))
+                unigram.vocab.valueToByteToken(byte)!,
+              6,
+            ], reason: reason);
+            expect(e.offsets, [
+              (0, 1),
+              for (final _ in utf8.encode(left)) (1, 2),
+              for (final _ in utf8.encode(right)) (2, 3),
+              (3, 4),
+            ], reason: reason);
+            expect(e.wordIds, List.filled(e.ids.length, 0), reason: reason);
+            expect(unigram.decode(e.ids), text, reason: reason);
+          }
+        }
+      });
+
+      test('also preserves byte order on the forward fallback path', () {
+        // Missing 0x78 for x makes the Viterbi path incomplete.
+        final e = unigram.encode('aéxb', addSpecialTokens: false);
+        expect(e.ids, [7, 16, 17, 3, 6]);
+        expect(e.offsets, [(0, 1), (1, 2), (1, 2), (2, 3), (3, 4)]);
+      });
     });
 
     test('a charsmap changing a letter preserves separate space spans', () {

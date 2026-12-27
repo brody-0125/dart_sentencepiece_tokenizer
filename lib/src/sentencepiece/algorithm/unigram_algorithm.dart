@@ -155,16 +155,11 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
       final prevPos = bestPrev[pos];
 
       if (tokenId < 0) {
-        // Byte fallback - reconstruct byte tokens
+        // The final reversal restores both piece order and UTF-8 byte order.
         final char = text.substring(prevPos, pos);
         final bytes = utf8.encode(char);
-        for (final byte in bytes) {
-          final byteTokenId = vocab.valueToByteToken(byte);
-          if (byteTokenId != null) {
-            tokens.add(byteTokenId);
-          } else {
-            tokens.add(vocab.unkId);
-          }
+        for (final byte in bytes.reversed) {
+          tokens.add(vocab.valueToByteToken(byte) ?? vocab.unkId);
         }
       } else {
         tokens.add(tokenId);
