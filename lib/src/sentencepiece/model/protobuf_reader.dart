@@ -175,15 +175,29 @@ class ProtobufReader {
   }
 
   void _skipGroup() {
-    while (hasMore) {
+    // Matches the default protobuf nesting limit in Java and C++.
+    const maxGroupDepth = 100;
+
+    // The caller has already consumed the opening tag.
+    var depth = 1;
+    while (depth > 0) {
       final tag = readTag();
-      if (tag == null) break;
+      if (tag == null) {
+        throw StateError('Unexpected end of data while skipping group');
+      }
 
       final (_, wireType) = tag;
-      if (wireType == WireType.endGroup) {
-        break;
+      switch (wireType) {
+        case WireType.startGroup:
+          if (depth == maxGroupDepth) {
+            throw StateError('Protobuf group nesting exceeds $maxGroupDepth');
+          }
+          depth++;
+        case WireType.endGroup:
+          depth--;
+        default:
+          skipField(wireType);
       }
-      skipField(wireType);
     }
   }
 

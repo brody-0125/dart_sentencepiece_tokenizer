@@ -19,7 +19,48 @@ void main() {
     0xF4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
   ];
 
+  // Field 6 is unknown to the model loader.
+  const startGroup = (6 << 3) | WireType.startGroup;
+  const endGroup = (6 << 3) | WireType.endGroup;
+
   group('ProtobufReader', () {
+    test('skips 100 nested groups and resumes at the next field', () {
+      final reader = ProtobufReader(
+        Uint8List.fromList([
+          ...List.filled(100, startGroup),
+          0x08, 7, // Varint inside the innermost group.
+          ...List.filled(100, endGroup),
+          0x10, 9,
+        ]),
+      );
+
+      reader.skipField(reader.readTag()!.$2);
+      expect(reader.readTag(), (2, WireType.varint));
+      expect(reader.readVarint(), 9);
+    });
+
+    test('accepts a group ending exactly at EOF', () {
+      final reader = ProtobufReader(Uint8List.fromList([startGroup, endGroup]));
+      reader.skipField(reader.readTag()!.$2);
+      expect(reader.remaining, 0);
+    });
+
+    test('rejects EOF immediately after a group starts', () {
+      final reader = ProtobufReader(Uint8List.fromList([startGroup]));
+      expect(() => reader.skipField(reader.readTag()!.$2), throwsStateError);
+    });
+
+    test('rejects a 101st nested group', () {
+      final reader = ProtobufReader(
+        Uint8List.fromList([
+          ...List.filled(101, startGroup),
+          ...List.filled(101, endGroup),
+        ]),
+      );
+
+      expect(() => reader.skipField(reader.readTag()!.$2), throwsStateError);
+    });
+
     test('readVarint for small numbers', () {
       // Varint encoding of 1 is just 0x01
       final reader = ProtobufReader(Uint8List.fromList([0x01]));
@@ -449,6 +490,20 @@ void main() {
         await result.first.timeout(const Duration(seconds: 5)),
         isA<StateError>(),
       );
+    });
+
+    test('rejects EOF after only the inner group closes', () {
+      const bytes = [startGroup, startGroup, endGroup];
+      expect(() => SentencePieceTokenizer.fromBytes(bytes), throwsStateError);
+    });
+
+    test('rejects deeply nested groups without overflowing the stack', () {
+      const depth = 50000;
+      final bytes = Uint8List(depth * 2)
+        ..fillRange(0, depth, startGroup)
+        ..fillRange(depth, depth * 2, endGroup);
+
+      expect(() => SentencePieceTokenizer.fromBytes(bytes), throwsStateError);
     });
   });
 
