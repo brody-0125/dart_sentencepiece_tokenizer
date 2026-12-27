@@ -9,11 +9,13 @@ class SpVocabulary {
   Float32List _scores;
   Uint8List _types;
   final Trie _trie;
-  // Only original BPE pieces participate. Runtime additions also use type 4
+  // Only model-defined symbols participate. Runtime additions also use type 4
   // but follow the existing added-token pipeline.
   final Trie? _userDefined;
-  final Int16List? _byteToId;
+  final Int32List? _byteToId;
 
+  final bool nativeUnigram;
+  final HfUnigramDecoder? hfUnigramDecoder;
   final int unkId;
   int bosId;
   int eosId;
@@ -36,7 +38,9 @@ class SpVocabulary {
     required Uint8List types,
     required Trie trie,
     required Trie? userDefined,
-    Int16List? byteToId,
+    Int32List? byteToId,
+    required this.nativeUnigram,
+    required this.hfUnigramDecoder,
     required this.unkId,
     required this.bosId,
     required this.eosId,
@@ -56,6 +60,7 @@ class SpVocabulary {
   factory SpVocabulary.fromModel(SentencePieceModel model) {
     final pieces = model.pieces;
     final spec = model.trainerSpec;
+    final nativeUnigram = spec.isUnigram && spec.nativeUnigram;
     final size = pieces.length;
 
     final pieceToId = <String, int>{};
@@ -65,14 +70,14 @@ class SpVocabulary {
     final types = Uint8List(size);
     final trie = Trie();
     Trie? userDefined;
+    var unkId = spec.unkId;
+    var unkPiece = spec.unkPiece;
 
-    Int16List? byteToId;
-    if (spec.byteFallback) {
-      byteToId = Int16List(256);
-      for (var i = 0; i < 256; i++) {
-        byteToId[i] = -1;
-      }
-    }
+    // Match the Viterbi ID width. Only the index is a byte; the value
+    // can be any vocabulary ID, with -1 reserved for a missing byte.
+    final byteToId = spec.byteFallback
+        ? (Int32List(256)..fillRange(0, 256, -1))
+        : null;
 
     for (var i = 0; i < size; i++) {
       final piece = pieces[i];
@@ -83,9 +88,22 @@ class SpVocabulary {
       scores[i] = piece.score;
       types[i] = piece.type.value;
 
-      // Add to trie for prefix matching
-      trie.insert(text, i);
-      if (spec.isBpe && piece.isUserDefined && text.isNotEmpty) {
+      // Native models identify UNK by piece type. The trainer's unk_id
+      // can be omitted even when ID 0 is an ordinary vocabulary piece.
+      if (nativeUnigram && piece.isUnknown) {
+        unkId = i;
+        unkPiece = text;
+      }
+
+      // Native Unigram segments only NORMAL and USER_DEFINED pieces.
+      // Reserved and UNUSED labels remain addressable by ID, and BYTE
+      // pieces are still indexed separately for UTF-8 fallback below.
+      if (!nativeUnigram || piece.isNormal || piece.isUserDefined) {
+        trie.insert(text, i);
+      }
+      if ((spec.isBpe || nativeUnigram) &&
+          piece.isUserDefined &&
+          text.isNotEmpty) {
         (userDefined ??= Trie()).insert(text, i);
       }
 
@@ -106,11 +124,13 @@ class SpVocabulary {
       trie: trie,
       userDefined: userDefined,
       byteToId: byteToId,
-      unkId: spec.unkId,
+      nativeUnigram: nativeUnigram,
+      hfUnigramDecoder: spec.hfUnigramDecoder,
+      unkId: unkId,
       bosId: spec.bosId,
       eosId: spec.eosId,
       padId: spec.padId,
-      unkPiece: spec.unkPiece,
+      unkPiece: unkPiece,
       bosPiece: spec.bosPiece,
       eosPiece: spec.eosPiece,
       padPiece: spec.padPiece,
@@ -120,6 +140,10 @@ class SpVocabulary {
   int get size => _idToPiece.length;
 
   Trie get trie => _trie;
+
+  /// Only native Unigram checks symbols at each charsmap input position.
+  TrieMatch? Function(String, int)? get unigramPrefix =>
+      nativeUnigram ? _userDefined?.findLongestPrefix : null;
 
   Iterable<TrieMatch> userDefinedMatches(String text) sync* {
     final trie = _userDefined;

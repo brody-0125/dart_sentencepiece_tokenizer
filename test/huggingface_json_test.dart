@@ -206,12 +206,15 @@ void main() {
         expect(tokenizer.vocab.getScore(helloId), closeTo(-2.5, 0.01));
       });
 
-      test('detects byte_fallback from decoder', () {
-        final json = jsonEncode(_buildHfUnigramJson());
-        final tokenizer = HuggingFaceTokenizerLoader.fromJsonString(json);
+      test(
+        'omitted Unigram byte_fallback defaults to false even with a decoder',
+        () {
+          final json = jsonEncode(_buildHfUnigramJson());
+          final tokenizer = HuggingFaceTokenizerLoader.fromJsonString(json);
 
-        expect(tokenizer.vocab.hasByteFallback, isTrue);
-      });
+          expect(tokenizer.vocab.hasByteFallback, isFalse);
+        },
+      );
 
       test('no byte_fallback when decoder has no ByteFallback', () {
         final json = jsonEncode(

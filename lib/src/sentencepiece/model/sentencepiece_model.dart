@@ -27,7 +27,11 @@ class SentencePieceModelLoader {
 
   static SentencePieceModel _parse(ProtobufReader reader) {
     final pieces = <SentencePiece>[];
-    TrainerSpec trainerSpec = const TrainerSpec();
+    // A missing trainer spec defaults to native Unigram without byte fallback.
+    TrainerSpec trainerSpec = const TrainerSpec(
+      fuseUnk: true,
+      nativeUnigram: true,
+    );
     NormalizerSpec normalizerSpec = const NormalizerSpec();
     NormalizerSpec? denormalizerSpec;
 
@@ -222,6 +226,8 @@ class SentencePieceModelLoader {
       eosPiece: eosPiece,
       padPiece: padPiece,
       byteFallback: byteFallback,
+      nativeUnigram: modelType == ModelType.unigram,
+      fuseUnk: modelType == ModelType.unigram && !byteFallback,
     );
   }
 

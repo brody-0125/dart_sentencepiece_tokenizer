@@ -91,6 +91,22 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
       },
       'byte_fallback': vocab.hasByteFallback,
       'fuse_unk': fuseUnknownTokens,
+      if (vocab.nativeUnigram) 'native_unigram': true,
+      if (vocab.hfUnigramDecoder case final decoder?)
+        'hf_unigram_decoder': decoder.name,
+      if (addedTokenRules.isNotEmpty)
+        'added_tokens': [
+          for (final t in addedTokenRules)
+            {
+              'id': t.id,
+              'content': t.content,
+              'special': t.special,
+              'single_word': t.singleWord,
+              'lstrip': t.lstrip,
+              'rstrip': t.rstrip,
+              'normalized': t.normalized,
+            },
+        ],
       if (preTokenizer != null)
         'pre_tokenizer': {
           'whitespace_split': preTokenizer!.whitespaceSplit,
@@ -301,6 +317,30 @@ class TokenizerJsonLoader {
       }
     }
 
+    final nativeUnigram = data['native_unigram'] ?? false;
+    if (nativeUnigram is! bool ||
+        (nativeUnigram && modelType != ModelType.unigram)) {
+      throw const FormatException('Invalid native_unigram flag');
+    }
+    HfUnigramDecoder? decoder;
+    if (data.containsKey('hf_unigram_decoder')) {
+      if (nativeUnigram || modelType != ModelType.unigram) {
+        throw const FormatException('Conflicting HF Unigram metadata');
+      }
+      decoder = HfUnigramDecoder.values.firstWhere(
+        (value) => value.name == data['hf_unigram_decoder'],
+        orElse: () => throw const FormatException('Invalid hf_unigram_decoder'),
+      );
+    }
+    final rules = parseAddedTokens(data['added_tokens']);
+    for (final rule in rules) {
+      if (rule.id < 0 ||
+          rule.id >= pieces.length ||
+          pieces[rule.id] != rule.content) {
+        throw const FormatException('Invalid added token mapping');
+      }
+    }
+
     // Older snapshots have no provenance. Keep their type 4 pieces native.
     final addedIds = <int>{};
     final rawAddedIds = vocabData['added_ids'];
@@ -349,6 +389,8 @@ class TokenizerJsonLoader {
         eosPiece: eosData['piece'] as String,
         padPiece: padData['piece'] as String,
         byteFallback: byteFallback,
+        nativeUnigram: nativeUnigram,
+        hfUnigramDecoder: decoder,
         fuseUnk: data['fuse_unk'] as bool? ?? false,
       ),
       normalizerSpec: NormalizerSpec(
@@ -368,6 +410,7 @@ class TokenizerJsonLoader {
     // Create tokenizer using internal factory
     final tokenizer = SentencePieceTokenizer.fromModel(
       model,
+      addedTokens: rules,
       config: finalConfig,
     );
     for (final id in addedIds) {

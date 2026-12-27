@@ -12,9 +12,12 @@ class SpNormalizer {
   final bool removeExtraWhitespaces;
   final bool escapeWhitespaces;
   final String normalizerName;
+  final bool _nativeUnigram;
   final PrecompiledCharsmap? _charsmap;
   final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
-  final List<NormalizerOperation> _operations;
+
+  /// Ordered Hugging Face normalizer operations, when present.
+  final List<NormalizerOperation> operations;
   final Map<int, PrecompiledCharsmap> _compiledOperations = {};
 
   SpNormalizer({
@@ -22,29 +25,37 @@ class SpNormalizer {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.normalizerName = '',
+    bool nativeUnigram = false,
     PrecompiledCharsmap? charsmap,
     Iterable<TrieMatch> Function(String)? userDefinedMatches,
     List<NormalizerOperation> operations = const [],
-  }) : _charsmap = charsmap,
+  }) : _nativeUnigram = nativeUnigram,
+       _charsmap = charsmap,
        _userDefinedMatches = userDefinedMatches,
-       _operations = operations;
+       operations = List.unmodifiable(operations);
 
   factory SpNormalizer.fromSpec(
     NormalizerSpec spec, {
+    bool nativeUnigram = false,
     Iterable<TrieMatch> Function(String)? userDefinedMatches,
+    TrieMatch? Function(String, int)? unigramPrefix,
   }) {
     PrecompiledCharsmap? charsmap;
     final charsmapBytes = spec.operations.isEmpty
         ? spec.precompiledCharsmap
         : null;
     if (charsmapBytes != null && charsmapBytes.isNotEmpty) {
-      charsmap = PrecompiledCharsmap.fromBytes(charsmapBytes);
+      charsmap = PrecompiledCharsmap.fromBytes(
+        charsmapBytes,
+        userDefinedPrefix: unigramPrefix,
+      );
     }
     final normalizer = SpNormalizer(
       addDummyPrefix: spec.addDummyPrefix,
       removeExtraWhitespaces: spec.removeExtraWhitespaces,
       escapeWhitespaces: spec.escapeWhitespaces,
       normalizerName: spec.name,
+      nativeUnigram: nativeUnigram,
       charsmap: charsmap,
       userDefinedMatches: userDefinedMatches,
       operations: spec.operations,
@@ -69,10 +80,7 @@ class SpNormalizer {
   /// Whether this normalizer has a precompiled charsmap.
   bool get hasCharsmap =>
       _charsmap != null ||
-      _operations.any((operation) => operation.type == 'Precompiled');
-
-  /// Ordered Hugging Face normalizer operations, when present.
-  List<NormalizerOperation> get operations => List.unmodifiable(_operations);
+      operations.any((operation) => operation.type == 'Precompiled');
 
   /// Precompiled charsmap bytes for serialization.
   ///
@@ -80,7 +88,7 @@ class SpNormalizer {
   /// avoiding duplicate storage of both raw bytes and parsed structures.
   Uint8List? get precompiledCharsmapBytes {
     if (_charsmap != null) return _charsmap.toBytes();
-    for (final operation in _operations) {
+    for (final operation in operations) {
       if (operation.type == 'Precompiled') {
         return operation.precompiledCharsmap;
       }
@@ -91,10 +99,10 @@ class SpNormalizer {
   String normalize(String text) {
     if (text.isEmpty) return text;
 
-    if (_operations.isNotEmpty) {
+    if (operations.isNotEmpty) {
       var result = text;
-      for (var i = 0; i < _operations.length; i++) {
-        final operation = _operations[i];
+      for (var i = 0; i < operations.length; i++) {
+        final operation = operations[i];
         switch (operation.type) {
           case 'Precompiled':
             result = _compiledOperations[i]!.normalize(result);
@@ -118,12 +126,24 @@ class SpNormalizer {
       return result;
     }
 
+    return _normalizeNative(text, null);
+  }
+
+  /// Track native Unigram source rune spans before escaping spaces.
+  /// The synthetic prefix is anchored after any trimmed leading whitespace.
+  (String, List<(int, int)?>) normalizeUnigramWithAlignment(String text) {
+    assert(operations.isEmpty);
+    final alignment = <(int, int)?>[];
+    return (_normalizeNative(text, alignment), alignment);
+  }
+
+  String _normalizeNative(String text, List<(int, int)?>? alignment) {
     var result = text;
 
     // Step 1: Apply precompiled charsmap normalization (NFKC-like)
     if (_charsmap case final charsmap?) {
-      // Protect native user-defined symbols from character substitutions.
-      // Apply whitespace rules and dummy prefix once to the whole string.
+      // BPE freezes whole segments. Native Unigram instead checks for a
+      // protected prefix only at the current position in the charsmap.
       final matches = _userDefinedMatches?.call(text);
       var start = 0;
       final buffer = StringBuffer();
@@ -133,28 +153,73 @@ class SpNormalizer {
         start = match.end;
       }
       if (start == 0) {
-        result = charsmap.normalize(text);
+        result = charsmap.normalize(text, alignment: alignment);
       } else {
         buffer.write(charsmap.normalize(text.substring(start)));
         result = buffer.toString();
       }
     }
 
-    // Step 2: Remove extra whitespaces
-    if (removeExtraWhitespaces) {
-      result = _collapseWhitespaces(result);
+    if (alignment != null && _charsmap == null) {
+      final length = text.runes.length;
+      for (var i = 0; i < length; i++) {
+        alignment.add((i, i + 1));
+      }
     }
 
-    // Step 3: Add dummy prefix (space at beginning)
+    var prefixStart = 0;
+    // Step 2: Remove extra whitespaces
+    if (alignment != null && removeExtraWhitespaces) {
+      for (final (i, rune) in result.runes.indexed) {
+        final span = alignment[i]!;
+        // A deleted source character stops the leading-space scan.
+        if (!_isWhitespace(rune) || span.$1 != prefixStart) break;
+        prefixStart = span.$2;
+      }
+    }
+    if (alignment != null && _charsmap != null && alignment.isNotEmpty) {
+      // Deleted input belongs to the preceding piece, including the
+      // dummy prefix. Resolve gaps before collapsing intervening spaces.
+      for (var i = 0; i < alignment.length; i++) {
+        final span = alignment[i]!;
+        final end = i + 1 < alignment.length
+            ? alignment[i + 1]!.$1
+            : text.runes.length;
+        if (span.$2 != end) alignment[i] = (span.$1, end);
+      }
+    }
+    if (removeExtraWhitespaces) {
+      result = _collapseWhitespaces(result, alignment);
+    }
+
+    // Native Unigram adds a separate dummy even when a real leading
+    // space survives. Other pipelines reuse an existing leading space.
     if (addDummyPrefix &&
         result.isNotEmpty &&
-        !_isWhitespace(result.codeUnitAt(0))) {
+        (_nativeUnigram || !_isWhitespace(result.codeUnitAt(0)))) {
+      if (alignment != null) {
+        alignment.insert(0, (prefixStart, alignment.first!.$1));
+      }
       result = ' $result';
     }
 
     // Step 4: Escape whitespaces (replace space with ▁)
     if (escapeWhitespaces) {
       result = result.replaceAll(' ', kSpaceSymbol);
+      // SentencePiece trims after escaping. A literal trailing marker
+      // therefore disappears too, along with its source span.
+      if (_nativeUnigram && removeExtraWhitespaces) {
+        var end = result.length;
+        while (end > 0 &&
+            result.codeUnitAt(end - 1) == kSpaceSymbol.codeUnitAt(0)) {
+          end--;
+        }
+        if (end < result.length) {
+          // Each removed marker is one UTF-16 unit and one rune.
+          if (alignment != null) alignment.length -= result.length - end;
+          result = result.substring(0, end);
+        }
+      }
     }
 
     return result;
@@ -178,33 +243,41 @@ class SpNormalizer {
     return result;
   }
 
-  String _collapseWhitespaces(String text) {
+  String _collapseWhitespaces(String text, List<(int, int)?>? alignment) {
     final buffer = StringBuffer();
-    var prevWasWhitespace = false;
-
-    for (var i = 0; i < text.length; i++) {
-      final codeUnit = text.codeUnitAt(i);
-
-      if (_isWhitespace(codeUnit)) {
-        if (!prevWasWhitespace) {
-          buffer.write(' ');
-          prevWasWhitespace = true;
-        }
+    var read = 0;
+    var write = 0;
+    var spaceStart = -1;
+    for (final rune in text.runes) {
+      if (_isWhitespace(rune)) {
+        if (write > 0 && spaceStart < 0) spaceStart = read;
       } else {
-        buffer.writeCharCode(codeUnit);
-        prevWasWhitespace = false;
+        // Emit a pending run only between two non-whitespace characters.
+        if (spaceStart >= 0) {
+          buffer.write(' ');
+          if (alignment != null) {
+            alignment[write] = (
+              alignment[spaceStart]!.$1,
+              alignment[read - 1]!.$2,
+            );
+          }
+          write++;
+          spaceStart = -1;
+        }
+        buffer.writeCharCode(rune);
+        if (alignment != null) alignment[write] = alignment[read];
+        write++;
       }
+      read++;
     }
-
-    // Trim leading/trailing whitespace
-    var result = buffer.toString();
-    if (result.startsWith(' ')) result = result.substring(1);
-    if (result.endsWith(' ')) result = result.substring(0, result.length - 1);
-
-    return result;
+    alignment?.length = write;
+    return buffer.toString();
   }
 
   bool _isWhitespace(int codeUnit) {
+    // Native Unigram folds only the spaces produced by the charsmap.
+    // Identity models must preserve tabs, NBSP and other non-ASCII spaces.
+    if (_nativeUnigram) return codeUnit == 0x20;
     return codeUnit == 0x0009 || // Tab
         codeUnit == 0x000A || // LF
         codeUnit == 0x000B || // VT

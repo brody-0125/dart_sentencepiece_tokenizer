@@ -27,6 +27,23 @@ A lightweight, pure Dart implementation of SentencePiece tokenizer. Supports BPE
 - **CI/CD** - GitHub Actions with format check, lint, multi-version testing, and pinned Hugging Face fixture coverage
 - **Well Tested** - 421 tests by default, plus an optional MiniLM check and 38 Hugging Face network fixture cases
 
+## Compatibility matrix
+
+Choose the loader by file format. Model names alone do not identify the
+tokenization algorithm or the preprocessing pipeline.
+
+| Source | Loader | Support and limits |
+| --- | --- | --- |
+| SentencePiece Unigram (`.model`, `.spm`) | `SentencePieceTokenizer.fromBytes` or `fromModelFile` | Native normalization, unknown runs and byte fallback. [Check output changes when upgrading](doc/native-unigram-migration.md). |
+| SentencePiece BPE (`.model`, `.spm`) | `SentencePieceTokenizer.fromBytes` or `fromModelFile` | Native BPE merges, user-defined symbols and byte fallback. Native Unigram rules do not apply. |
+| Hugging Face Unigram (`tokenizer.json`) | `HuggingFaceTokenizerLoader` or `TokenizerJsonLoader` | `model.vocab` contains `[token, score]` pairs. `model.byte_fallback` controls encoding independently of the decoder. |
+| Hugging Face BPE (`tokenizer.json`) | `HuggingFaceTokenizerLoader` or `TokenizerJsonLoader` | Requires a token-to-ID object. Array vocabularies are unsupported. Merge entries accept strings or pairs. |
+| Package JSON snapshot (`toJson()`) | `TokenizerJsonLoader` | Preserves the matching rules recorded at export. Older snapshots retain legacy behavior. |
+
+Both Hugging Face loaders support a [subset of pipeline components](#huggingface-tokenizerjson-loading).
+For example, the standalone `NFC` normalizer is unsupported. A supported
+model type alone does not guarantee that the entire JSON file will load.
+
 ## Installation
 
 Requires Dart SDK `>=3.10.7 <4.0.0`. CI tests Dart 3.10 through
@@ -305,8 +322,34 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - `TemplateProcessing` BOS/EOS post-processing with declared special-token IDs
 - Tokenizer-level padding and truncation settings, preserving post-processor special tokens
 - Unigram consecutive unknown-token fusion (`fuse_unk`)
-- Byte fallback from decoder configuration
+- Independent Unigram byte fallback and decoder configuration
 - Added tokens beyond base vocabulary
+
+For a Hugging Face BPE model, `model.vocab` must map tokens to integer IDs,
+for example `{"a": 0, "b": 1, "ab": 2}`. An array such as
+`[["a", -1.0], ["b", -2.0]]` is unsupported for BPE. The separate
+`model.merges` field accepts both `["a b"]` and `[["a", "b"]]`.
+If a BPE export uses a vocabulary array, use the original SentencePiece
+protobuf or obtain a compatible export that preserves token IDs and merge
+order. Relabeling the model as Unigram changes the algorithm.
+
+Hugging Face Unigram reads `model.byte_fallback` for encoding. If omitted,
+it defaults to `false`. Files that previously relied on a `ByteFallback`
+decoder to enable encoding must set `model.byte_fallback` to `true`.
+A fused unknown run is encoded as bytes only if every required byte is
+available. Otherwise the entire run receives one unknown ID. Each emitted
+byte keeps its own character's source range.
+
+Explicit `added_tokens` separate runs. This package honors an explicit
+`fuse_unk: false` for backwards compatibility, even though Hugging Face
+tokenizers 0.23.3 ignores that setting for Unigram.
+
+When decoding HF Unigram, only registered special tokens are skipped.
+The `ByteFallback` decoder converts byte labels to UTF-8 even when byte
+encoding is disabled. Without a decoder, vocabulary labels are joined
+with spaces. New snapshots store these rules in `hf_unigram_decoder`.
+Older snapshots keep their original behavior. Reload the source HF file
+to apply the new rules.
 
 As of 1.4.2, `Metaspace` replaces only literal spaces (`U+0020`) after
 normalization. It preserves markers for repeated and trailing spaces. Tabs,
@@ -539,6 +582,14 @@ Download SentencePiece models from HuggingFace:
 - Binary protobuf (`.model` files from SentencePiece C++ library)
 - HuggingFace `tokenizer.json` (auto-detected since v1.3.1)
 
+### Native Unigram
+
+Only normal and user-defined pieces match plain text. Without byte fallback,
+adjacent unknown characters share one unknown ID and one source span.
+Normalization and reserved-piece handling can also change IDs and offsets.
+See the [Native Unigram migration guide](doc/native-unigram-migration.md)
+for examples and upgrade checks.
+
 ### Native BPE user-defined symbols
 
 Both BPE implementations preserve the longest model-defined `USER_DEFINED`
@@ -549,6 +600,13 @@ cannot match an escaped `▁` unless the vocabulary uses that spelling.
 Custom multi-character charsmap rules spanning a protected boundary are
 not applied across it. Runtime additions and Hugging Face added tokens
 keep their existing matching rules.
+
+### JSON snapshot compatibility
+
+New JSON snapshots preserve native Unigram matching with `native_unigram`
+and explicit Hugging Face matching rules with `added_tokens`. Snapshots
+without these fields retain legacy behavior. Reload the original model to
+recover missing provenance or matching rules.
 
 New JSON snapshots record runtime additions in `vocab.added_ids`. Older
 snapshots do not distinguish them from native type 4 pieces. When loading
