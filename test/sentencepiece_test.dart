@@ -22,8 +22,26 @@ void main() {
   // Field 6 is unknown to the model loader.
   const startGroup = (6 << 3) | WireType.startGroup;
   const endGroup = (6 << 3) | WireType.endGroup;
+  const innerStart = (7 << 3) | WireType.startGroup;
+  const innerEnd = (7 << 3) | WireType.endGroup;
 
   group('ProtobufReader', () {
+    test('resumes after nested groups with distinct field numbers', () {
+      final reader = ProtobufReader(
+        Uint8List.fromList([
+          startGroup,
+          innerStart,
+          innerEnd,
+          endGroup,
+          0x10,
+          9,
+        ]),
+      );
+      reader.skipField(reader.readTag()!);
+      expect(reader.readTag(), (2, WireType.varint));
+      expect(reader.readVarint(), 9);
+    });
+
     test('skips 100 nested groups and resumes at the next field', () {
       final reader = ProtobufReader(
         Uint8List.fromList([
@@ -34,20 +52,20 @@ void main() {
         ]),
       );
 
-      reader.skipField(reader.readTag()!.$2);
+      reader.skipField(reader.readTag()!);
       expect(reader.readTag(), (2, WireType.varint));
       expect(reader.readVarint(), 9);
     });
 
     test('accepts a group ending exactly at EOF', () {
       final reader = ProtobufReader(Uint8List.fromList([startGroup, endGroup]));
-      reader.skipField(reader.readTag()!.$2);
+      reader.skipField(reader.readTag()!);
       expect(reader.remaining, 0);
     });
 
     test('rejects EOF immediately after a group starts', () {
       final reader = ProtobufReader(Uint8List.fromList([startGroup]));
-      expect(() => reader.skipField(reader.readTag()!.$2), throwsStateError);
+      expect(() => reader.skipField(reader.readTag()!), throwsStateError);
     });
 
     test('rejects a 101st nested group', () {
@@ -58,7 +76,7 @@ void main() {
         ]),
       );
 
-      expect(() => reader.skipField(reader.readTag()!.$2), throwsStateError);
+      expect(() => reader.skipField(reader.readTag()!), throwsStateError);
     });
 
     test('readVarint for small numbers', () {
@@ -101,7 +119,7 @@ void main() {
 
     test('skipField moves past a length-delimited field', () {
       final reader = ProtobufReader(Uint8List.fromList([0x02, 0xAA, 0xBB, 7]));
-      reader.skipField(WireType.lengthDelimited);
+      reader.skipField((1, WireType.lengthDelimited));
       expect(reader.position, 3);
       expect(reader.readVarint(), 7);
     });
@@ -109,12 +127,8 @@ void main() {
     test('refuses a negative length', () {
       final data = Uint8List.fromList(negativeLengthField);
 
-      expect(
-        () => (ProtobufReader(
-          data,
-        )..readTag()).skipField(WireType.lengthDelimited),
-        throwsStateError,
-      );
+      final reader = ProtobufReader(data);
+      expect(() => reader.skipField(reader.readTag()!), throwsStateError);
       expect(
         () => (ProtobufReader(data)..readTag()).readBytes(),
         throwsStateError,
@@ -129,7 +143,7 @@ void main() {
         final data = Uint8List.fromList([...length, 0x01]);
 
         expect(
-          () => ProtobufReader(data).skipField(WireType.lengthDelimited),
+          () => ProtobufReader(data).skipField((1, WireType.lengthDelimited)),
           throwsStateError,
         );
         expect(() => ProtobufReader(data).readBytes(), throwsStateError);
@@ -472,6 +486,48 @@ void main() {
   });
 
   group('SentencePieceTokenizer.fromBytes', () {
+    test('loads a piece following correctly paired nested groups', () {
+      const bytes = [
+        startGroup, innerStart, innerEnd, endGroup,
+        0x0A, 3, 0x0A, 1, 0x61, // A SentencePiece containing "a".
+      ];
+      expect(SentencePieceTokenizer.fromBytes(bytes).vocabSize, 1);
+    });
+
+    const invalidGroups = {
+      'a mismatched outer group': [startGroup, innerEnd],
+      'a mismatched inner group': [startGroup, innerStart, endGroup, endGroup],
+      // Ignoring the mismatch would leave a valid sequence of closing tags.
+      'a mismatched outer group end followed by the correct end': [
+        startGroup,
+        innerEnd,
+        endGroup,
+      ],
+      'a mismatched inner group end followed by the correct ends': [
+        startGroup,
+        innerStart,
+        endGroup,
+        innerEnd,
+        endGroup,
+      ],
+      'groups closed out of order': [
+        startGroup,
+        innerStart,
+        endGroup,
+        innerEnd,
+      ],
+      'a standalone end group': [endGroup],
+      'an extra end group': [startGroup, endGroup, endGroup],
+    };
+    for (final entry in invalidGroups.entries) {
+      test('rejects ${entry.key}', () {
+        expect(
+          () => SentencePieceTokenizer.fromBytes(entry.value),
+          throwsStateError,
+        );
+      });
+    }
+
     test('rejects a negative field length', () async {
       // A synchronous loop would block the test runner's own timeout.
       final result = ReceivePort();
