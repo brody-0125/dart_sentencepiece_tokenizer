@@ -308,11 +308,16 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - Byte fallback from decoder configuration
 - Added tokens beyond base vocabulary
 
-Native Unigram models loaded from SentencePiece protobuf reserve UNKNOWN and
-CONTROL labels for ID lookup and special-token insertion. Adjacent unknown
-characters share one source span unless byte fallback is enabled. With
-`add_dummy_prefix` enabled, native Unigram adds a prefix even when leading
-spaces are preserved. Whitespace folding applies only to U+0020 after the
+Native Unigram models loaded from SentencePiece protobuf match only normal
+and user-defined pieces in plain text. Reserved and unused pieces remain
+available by ID. For example, typing `<0x41>` does not inject the byte for
+`A`. Adjacent unknown characters share one source span unless byte fallback
+is enabled. Each byte in a fallback sequence carries the source span of
+its own Unicode character. For example, the three UTF-8 bytes of `中` in
+`a中b` all carry the half-open rune span `(1, 2)`.
+
+With `add_dummy_prefix` enabled, native Unigram adds a prefix even when
+leading spaces are preserved. Whitespace folding applies only to U+0020 after the
 model's character map runs. For example, an identity map preserves a tab,
 while a map that converts tabs to spaces allows them to be folded. When both `remove_extra_whitespaces` and
 `escape_whitespaces` are enabled, it also trims trailing literal `▁` markers.

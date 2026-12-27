@@ -86,9 +86,10 @@ class SpVocabulary {
       scores[i] = piece.score;
       types[i] = piece.type.value;
 
-      // Keep all lookups bijective, but never consume reserved labels
-      // as ordinary text in native SentencePiece Unigram.
-      if (!nativeUnigram || !(piece.isUnknown || piece.isControl)) {
+      // Native Unigram segments only NORMAL and USER_DEFINED pieces.
+      // Reserved and UNUSED labels remain addressable by ID, and BYTE
+      // pieces are still indexed separately for UTF-8 fallback below.
+      if (!nativeUnigram || piece.isNormal || piece.isUserDefined) {
         trie.insert(text, i);
       }
       if (spec.isBpe && piece.isUserDefined && text.isNotEmpty) {

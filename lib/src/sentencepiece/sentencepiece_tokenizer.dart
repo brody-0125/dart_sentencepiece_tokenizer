@@ -1115,8 +1115,12 @@ class SentencePieceTokenizer {
           remainingBytes--;
         } else {
           remainingBytes = 0;
-          final tokenChars = token.runes.toList();
-          if (_startsWith(chars, cursor, tokenChars)) {
+          // A native fallback ID describes bytes, never literal text.
+          // In particular, the byte for '<' is itself named '<0x3C>'.
+          final tokenChars = vocab.nativeUnigram && fallback
+              ? null
+              : token.runes.toList();
+          if (tokenChars != null && _startsWith(chars, cursor, tokenChars)) {
             cursor += tokenChars.length;
           } else if (cursor < chars.length) {
             // Count UTF-8 bytes from the source rune. A missing byte token

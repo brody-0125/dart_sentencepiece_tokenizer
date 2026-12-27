@@ -89,6 +89,84 @@ void main() {
       (2, 3),
     ]);
   });
+  test('native BYTE labels are lookup keys, never input pieces', () {
+    final native = _native(bytes: true);
+    for (final t in [
+      native,
+      TokenizerJsonLoader.fromJsonString(native.toJson()),
+    ]) {
+      for (var value = 0; value < 256; value++) {
+        final label =
+            '<0x${value.toRadixString(16).toUpperCase().padLeft(2, '0')}>';
+        expect(t.vocab.pieceToId(label), 6 + value);
+        expect(t.vocab.valueToByteToken(value), 6 + value);
+        final input = 'a${label}b';
+        final e = t.encode(input, addSpecialTokens: false);
+        expect(e.ids, [
+          3,
+          4,
+          for (final b in utf8.encode(label)) 6 + b,
+          5,
+        ], reason: label);
+        // The first byte for '<' is named <0x3C>. Even that exact input
+        // must advance one scalar, not the whole six-character label.
+        expect(e.offsets, [
+          (0, 0),
+          for (var i = 0; i < input.length; i++) (i, i + 1),
+        ], reason: label);
+        expect(t.decode(e.ids), input);
+      }
+    }
+  });
+  test('native Unigram matches by piece type, not marker spelling', () {
+    final t = SentencePieceTokenizer.fromBytes([
+      for (final (piece, type) in [
+        ('<unk>', 2),
+        ('<s>', 3),
+        ('</s>', 3),
+        ('▁', 1),
+        ('<0x41>', 1),
+        ('zz', 5),
+        ('xx', 4),
+      ])
+        ..._field(10, [..._field(10, utf8.encode(piece)), 24, type]),
+    ]);
+    expect(t.vocab.pieceToId('zz'), 5);
+    final e = t.encode('zz<0x41>xx', addSpecialTokens: false);
+    expect(e.ids, [3, 0, 4, 6]);
+    expect(e.offsets, [(0, 0), (0, 2), (2, 8), (8, 10)]);
+  });
+  test('HF Unigram keeps literal byte labels and per-character byte spans', () {
+    // Hugging Face tokenizers 0.23.3 with the matching ByteFallback decoder.
+    final t = HuggingFaceTokenizerLoader.fromJsonString(
+      jsonEncode({
+        'normalizer': {'type': 'Sequence', 'normalizers': []},
+        'model': {
+          'type': 'Unigram',
+          'unk_id': 0,
+          'byte_fallback': true,
+          'vocab': [
+            ['<unk>', 0],
+            ['a', -1],
+            ['b', -1],
+            ['▁', -1],
+            for (var i = 0; i < 256; i++)
+              ['<0x${i.toRadixString(16).toUpperCase().padLeft(2, '0')}>', -1],
+          ],
+        },
+        'decoder': {'type': 'ByteFallback'},
+      }),
+    );
+    for (final m in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+      final literal = m.encode('a<0x41>b', addSpecialTokens: false);
+      expect(literal.ids, [1, 69, 2]);
+      expect(literal.offsets, [(0, 1), (1, 7), (7, 8)]);
+      expect(m.decode(literal.ids), 'aAb');
+      final bytes = m.encode('a中b', addSpecialTokens: false);
+      expect(bytes.ids, [1, 232, 188, 177, 2]);
+      expect(bytes.offsets, [(0, 1), (1, 2), (1, 2), (1, 2), (2, 3)]);
+    }
+  });
   for (final fuse in [true, false]) {
     test('HF fuse_unk=$fuse survives JSON', () {
       final t = HuggingFaceTokenizerLoader.fromJsonString(
