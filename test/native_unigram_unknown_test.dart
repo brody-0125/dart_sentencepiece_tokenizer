@@ -192,6 +192,31 @@ void main() {
       expect(bytes.offsets, [(0, 1), (1, 2), (1, 2), (1, 2), (2, 3)]);
     }
   });
+  test('partial fallback keeps the full unknown span and following token', () {
+    // tokenizers 0.23.3. This vocabulary supports é, but has no bytes for
+    // either 中 or 😀. Their single UNK still covers both source characters.
+    final t = HuggingFaceTokenizerLoader.fromMap({
+      'normalizer': {'type': 'Sequence', 'normalizers': []},
+      'model': {
+        'type': 'Unigram',
+        'unk_id': 0,
+        'byte_fallback': true,
+        'vocab': [
+          ['<unk>', 0],
+          ['a', -1],
+          ['b', -1],
+          ['<0xC3>', -1],
+          ['<0xA9>', -1],
+        ],
+      },
+      'decoder': {'type': 'ByteFallback'},
+    });
+    for (final m in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+      final e = m.encode('a中😀a😀中b', addSpecialTokens: false);
+      expect(e.ids, [1, 0, 1, 0, 2]);
+      expect(e.offsets, [(0, 1), (1, 3), (3, 4), (4, 6), (6, 7)]);
+    }
+  });
   for (final fuse in [true, false]) {
     test('HF fuse_unk=$fuse survives JSON', () {
       final t = HuggingFaceTokenizerLoader.fromJsonString(

@@ -1089,42 +1089,47 @@ class SentencePieceTokenizer {
     final result = <_TokenizedPiece>[];
 
     for (final chunk in chunks) {
-      final algorithm = _algorithm;
-      final List<int> ids;
-      List<int>? lengths;
-      if (algorithm is UnigramAlgorithm &&
-          algorithm.fuseUnk &&
-          !algorithm.byteFallback) {
-        (ids, lengths) = algorithm.tokenizeWithUnknownLengths(chunk.text);
-      } else {
-        ids = algorithm.tokenize(chunk.text);
+      void append(int id, int start, int end) {
+        result.add(
+          _TokenizedPiece(
+            id: id,
+            token: vocab.idToPiece(id),
+            offset: _sourceOffset(
+              chunk.alignment,
+              start,
+              end,
+              leadingMarkerLength: chunk.leadingMarkerLength,
+              includeLeadingMarker: chunk.includeLeadingMarker,
+            ),
+            wordId: chunk.wordId,
+          ),
+        );
       }
-      var unknownIndex = 0;
+
+      final algorithm = _algorithm;
+      if (algorithm is UnigramAlgorithm) {
+        algorithm.tokenizeWithOffsets(chunk.text, append);
+        continue;
+      }
+
+      // BPE returns IDs only. Track the remaining bytes of each source rune.
       final chars = chunk.text.runes.toList();
       var cursor = 0;
       var remainingBytes = 0;
-      for (final id in ids) {
-        final token = vocab.idToPiece(id);
+      for (final id in algorithm.tokenize(chunk.text)) {
         var start = cursor;
         final fallback =
             vocab.hasByteFallback && (vocab.isByteToken(id) || vocab.isUnk(id));
-        if (lengths != null && vocab.isUnk(id)) {
-          cursor += lengths[unknownIndex++];
-        } else if (remainingBytes > 0 && fallback) {
+        if (remainingBytes > 0 && fallback) {
           start = cursor - 1;
           remainingBytes--;
         } else {
           remainingBytes = 0;
-          // A native fallback ID describes bytes, never literal text.
-          // In particular, the byte for '<' is itself named '<0x3C>'.
-          final tokenChars = vocab.nativeUnigram && fallback
-              ? null
-              : token.runes.toList();
-          if (tokenChars != null && _startsWith(chars, cursor, tokenChars)) {
+          final tokenChars = vocab.idToPiece(id).runes.toList();
+          if (_startsWith(chars, cursor, tokenChars)) {
             cursor += tokenChars.length;
           } else if (cursor < chars.length) {
-            // Count UTF-8 bytes from the source rune. A missing byte token
-            // can be emitted as UNK, so the token value alone is insufficient.
+            // A missing byte token can be emitted as UNK.
             if (fallback) {
               remainingBytes = switch (chars[cursor]) {
                 <= 0x7f => 0,
@@ -1136,21 +1141,7 @@ class SentencePieceTokenizer {
             cursor++;
           }
         }
-        final end = cursor;
-        result.add(
-          _TokenizedPiece(
-            id: id,
-            token: token,
-            offset: _sourceOffset(
-              chunk.alignment,
-              start,
-              end,
-              leadingMarkerLength: chunk.leadingMarkerLength,
-              includeLeadingMarker: chunk.includeLeadingMarker,
-            ),
-            wordId: chunk.wordId,
-          ),
-        );
+        append(id, start, cursor);
       }
     }
     return result;
