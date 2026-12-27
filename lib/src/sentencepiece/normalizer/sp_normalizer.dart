@@ -276,6 +276,9 @@ class SpNormalizer {
   }
 
   bool _isWhitespace(int codeUnit) {
+    // Native Unigram folds only the spaces produced by the charsmap.
+    // Identity models must preserve tabs, NBSP and other non-ASCII spaces.
+    if (_nativeUnigram) return codeUnit == 0x20;
     return codeUnit == 0x0009 || // Tab
         codeUnit == 0x000A || // LF
         codeUnit == 0x000B || // VT

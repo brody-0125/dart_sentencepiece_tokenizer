@@ -74,6 +74,46 @@ void main() {
       }
     });
   }
+  test('identity folds only U+0020 after the native Unigram charsmap', () {
+    for (final flags in cases.keys) {
+      final t = _model(flags);
+      final space = flags.endsWith('1') ? '▁' : ' ';
+      final prefix = flags.startsWith('1') ? space : '';
+      for (final ch in ['\t', '\n', '\r', '\u00a0', '\u2009', '\u3000']) {
+        final input = '$ch中$ch中$ch';
+        expect(t.normalizer.normalize(input), '$prefix$input', reason: flags);
+        final e = t.encode(input, addSpecialTokens: false);
+        expect(e.ids, [if (prefix.isNotEmpty) space == '▁' ? 5 : 6, 0]);
+        expect(e.offsets, [if (prefix.isNotEmpty) (0, 0), (0, 5)]);
+      }
+    }
+  });
+  test(
+    'unmapped whitespace stays in the unknown run before a reserved label',
+    () {
+      final native = _model('111');
+      for (final t in [
+        native,
+        TokenizerJsonLoader.fromJsonString(native.toJson()),
+      ]) {
+        for (final ch in ['\t', '\n', '\u00a0', '\u3000']) {
+          final e = t.encode('中$ch<s>', addSpecialTokens: false);
+          expect(e.ids, [5, 0, 7, 0]);
+          expect(e.offsets, [(0, 0), (0, 3), (3, 4), (4, 5)]);
+        }
+        final separated = t.encode('中  <s>', addSpecialTokens: false);
+        expect(separated.ids, [5, 0, 5, 0, 7, 0]);
+        expect(separated.offsets, [
+          (0, 0),
+          (0, 1),
+          (1, 3),
+          (3, 4),
+          (4, 5),
+          (5, 6),
+        ]);
+      }
+    },
+  );
   test('native Unigram keeps real leading spaces and a distinct dummy', () {
     final t = _model('101');
     final e = t.encode(' 中中', addSpecialTokens: false);
@@ -95,6 +135,10 @@ void main() {
     for (final flags in ['101', '111']) {
       final bpe = _model(flags, bpe: true);
       expect(bpe.normalizer.normalize(' a▁'), '▁a▁');
+      expect(
+        bpe.normalizer.normalize('a\tb'),
+        flags == '111' ? '▁a▁b' : '▁a\tb',
+      );
       expect(bpe.encode(' a▁', addSpecialTokens: false).ids, [5, 3, 5]);
     }
   });

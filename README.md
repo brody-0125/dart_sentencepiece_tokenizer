@@ -312,7 +312,9 @@ Native Unigram models loaded from SentencePiece protobuf reserve UNKNOWN and
 CONTROL labels for ID lookup and special-token insertion. Adjacent unknown
 characters share one source span unless byte fallback is enabled. With
 `add_dummy_prefix` enabled, native Unigram adds a prefix even when leading
-spaces are preserved. When both `remove_extra_whitespaces` and
+spaces are preserved. Whitespace folding applies only to U+0020 after the
+model's character map runs. For example, an identity map preserves a tab,
+while a map that converts tabs to spaces allows them to be folded. When both `remove_extra_whitespaces` and
 `escape_whitespaces` are enabled, it also trims trailing literal `▁` markers.
 
 Hugging Face Unigram keeps vocabulary labels matchable and honors explicit `added_tokens`
