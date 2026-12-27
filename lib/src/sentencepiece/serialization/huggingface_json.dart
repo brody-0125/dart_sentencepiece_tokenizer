@@ -12,6 +12,35 @@ const _bosTokenVariants = {'<s>', '<bos>', '[BOS]'};
 const _eosTokenVariants = {'</s>', '<eos>', '[EOS]'};
 const _padTokenVariants = {'<pad>', '[PAD]'};
 
+/// Read the same match rules from HF files and serialized snapshots.
+List<SpAddedToken> parseAddedTokens(Object? entries) {
+  if (entries == null) return const [];
+  if (entries is! List) throw const FormatException('Invalid added_tokens');
+
+  return entries.map((entry) {
+    if (entry is! Map<String, dynamic> ||
+        entry['id'] is! int ||
+        entry['content'] is! String) {
+      throw const FormatException('Invalid added token rule');
+    }
+    bool flag(String key, {bool fallback = false}) => switch (entry[key]) {
+      null => fallback,
+      final bool value => value,
+      _ => throw FormatException('Invalid added token flag: $key'),
+    };
+
+    return SpAddedToken(
+      id: entry['id'] as int,
+      content: entry['content'] as String,
+      special: flag('special'),
+      singleWord: flag('single_word'),
+      lstrip: flag('lstrip'),
+      rstrip: flag('rstrip'),
+      normalized: flag('normalized', fallback: true),
+    );
+  }).toList();
+}
+
 /// Metadata extracted from HuggingFace tokenizer.json sections
 /// (added_tokens, normalizer, decoder, post_processor).
 class _HfMetadata {
@@ -339,7 +368,7 @@ class HuggingFaceTokenizerLoader {
   }
 
   static _HfMetadata _parseMetadata(Map<String, dynamic> data) {
-    final addedTokens = SpAddedToken.parseList(data['added_tokens']);
+    final addedTokens = parseAddedTokens(data['added_tokens']);
 
     // Identify special tokens from added_tokens.
     int unkId = 0;

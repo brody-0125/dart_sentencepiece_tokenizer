@@ -320,7 +320,7 @@ class TokenizerJsonLoader {
         (nativeUnigram && modelType != ModelType.unigram)) {
       throw const FormatException('Invalid native_unigram flag');
     }
-    final rules = SpAddedToken.parseList(data['added_tokens']);
+    final rules = parseAddedTokens(data['added_tokens']);
     for (final rule in rules) {
       if (rule.id < 0 ||
           rule.id >= pieces.length ||

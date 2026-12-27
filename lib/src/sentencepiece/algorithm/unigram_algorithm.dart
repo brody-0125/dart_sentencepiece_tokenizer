@@ -91,18 +91,12 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
   ({Int32List next, Int32List ids})? _bestPath(String text) {
     final n = text.length;
 
-    // Viterbi DP arrays
-    final bestScore = Float64List(n + 1);
-    final bestPrev = Int32List(n + 1);
+    // Index 0 is reachable with score 0. Other cells only need a
+    // predecessor and token ID once a candidate improves their score.
+    final bestScore = Float64List(n + 1)
+      ..fillRange(1, n + 1, double.negativeInfinity);
+    final bestPrev = Int32List(n + 1)..[0] = -1;
     final bestTokenId = Int32List(n + 1);
-
-    // Initialize with negative infinity (using min finite value)
-    for (var i = 0; i <= n; i++) {
-      bestScore[i] = double.negativeInfinity;
-      bestPrev[i] = -1;
-      bestTokenId[i] = -1;
-    }
-    bestScore[0] = 0.0;
 
     // Forward pass
     for (var i = 0; i < n; i++) {
@@ -149,7 +143,7 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
       }
     }
 
-    if (bestPrev[n] < 0) return null;
+    if (bestScore[n] == double.negativeInfinity) return null;
 
     // Reuse the predecessor array as forward links on the winning path.
     var next = n;

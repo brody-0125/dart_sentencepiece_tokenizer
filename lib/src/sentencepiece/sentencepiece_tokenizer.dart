@@ -99,47 +99,6 @@ class SpAddedToken {
   final bool rstrip;
   final bool normalized;
 
-  static List<SpAddedToken> parseList(Object? rawTokens) {
-    final addedTokens = <SpAddedToken>[];
-    if (rawTokens != null) {
-      if (rawTokens is! List) {
-        throw const FormatException('Invalid added_tokens');
-      }
-      for (final raw in rawTokens) {
-        if (raw is! Map<String, dynamic> ||
-            raw['id'] is! int ||
-            raw['content'] is! String) {
-          throw const FormatException('Invalid added token rule');
-        }
-        for (final key in const [
-          'special',
-          'single_word',
-          'lstrip',
-          'rstrip',
-          'normalized',
-        ]) {
-          if (raw[key] != null && raw[key] is! bool) {
-            throw FormatException('Invalid added token flag: $key');
-          }
-        }
-        final entry = raw;
-        addedTokens.add(
-          SpAddedToken(
-            id: entry['id'] as int,
-            content: entry['content'] as String,
-            special: entry['special'] as bool? ?? false,
-            singleWord: entry['single_word'] as bool? ?? false,
-            lstrip: entry['lstrip'] as bool? ?? false,
-            rstrip: entry['rstrip'] as bool? ?? false,
-            normalized: entry['normalized'] as bool? ?? true,
-          ),
-        );
-      }
-    }
-
-    return addedTokens;
-  }
-
   const SpAddedToken({
     required this.id,
     required this.content,
@@ -164,10 +123,9 @@ class SentencePieceTokenizer {
   final TokenizationAlgorithm _algorithm;
   final ModelType modelType;
   final PreTokenizerSpec? _preTokenizer;
-  final List<SpAddedToken> _addedTokens;
 
   /// Explicit match rules from the source tokenizer, in priority order.
-  List<SpAddedToken> get addedTokenRules => _addedTokens;
+  final List<SpAddedToken> addedTokenRules;
 
   /// Access normalizer for serialization.
   SpNormalizer get normalizer => _normalizer;
@@ -195,7 +153,7 @@ class SentencePieceTokenizer {
   }) : _normalizer = normalizer,
        _algorithm = algorithm,
        _preTokenizer = preTokenizer,
-       _addedTokens = List.unmodifiable(addedTokens);
+       addedTokenRules = List.unmodifiable(addedTokens);
 
   /// Load tokenizer from a .model file asynchronously.
   static Future<SentencePieceTokenizer> fromModelFile(
@@ -234,7 +192,9 @@ class SentencePieceTokenizer {
     final normalizer = SpNormalizer.fromSpec(
       model.normalizerSpec,
       nativeUnigram: vocab.nativeUnigram,
-      userDefinedMatches: vocab.nativeUnigram ? null : vocab.userDefinedMatches,
+      userDefinedMatches: model.trainerSpec.isBpe
+          ? vocab.userDefinedMatches
+          : null,
       unigramPrefix: vocab.unigramPrefix,
     );
     final algorithm = _createAlgorithm(model, vocab);
@@ -739,7 +699,7 @@ class SentencePieceTokenizer {
     bool? addSpecialTokens,
     int? numWorkers,
   }) async {
-    if (_addedTokens.isNotEmpty) {
+    if (addedTokenRules.isNotEmpty) {
       return encodeBatch(texts, addSpecialTokens: addSpecialTokens);
     }
     if (texts.length < _kMinBatchSizeForParallel) {
@@ -1164,14 +1124,14 @@ class SentencePieceTokenizer {
   }
 
   List<_AddedTokenMatch> _findAddedTokenMatches(String text) {
-    if (_addedTokens.isEmpty || text.isEmpty) return const [];
+    if (addedTokenRules.isEmpty || text.isEmpty) return const [];
 
     final chars = text.runes.toList();
     final matches = <_AddedTokenMatch>[];
     var cursor = 0;
     while (cursor < chars.length) {
       _AddedTokenMatch? best;
-      for (final token in _addedTokens) {
+      for (final token in addedTokenRules) {
         final normalizedContent = token.normalized
             ? _normalizer.normalize(token.content)
             : token.content;

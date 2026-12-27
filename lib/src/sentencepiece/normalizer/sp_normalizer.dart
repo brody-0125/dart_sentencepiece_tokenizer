@@ -15,7 +15,9 @@ class SpNormalizer {
   final bool _nativeUnigram;
   final PrecompiledCharsmap? _charsmap;
   final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
-  final List<NormalizerOperation> _operations;
+
+  /// Ordered Hugging Face normalizer operations, when present.
+  final List<NormalizerOperation> operations;
   final Map<int, PrecompiledCharsmap> _compiledOperations = {};
 
   SpNormalizer({
@@ -30,7 +32,7 @@ class SpNormalizer {
   }) : _nativeUnigram = nativeUnigram,
        _charsmap = charsmap,
        _userDefinedMatches = userDefinedMatches,
-       _operations = operations;
+       operations = List.unmodifiable(operations);
 
   factory SpNormalizer.fromSpec(
     NormalizerSpec spec, {
@@ -78,10 +80,7 @@ class SpNormalizer {
   /// Whether this normalizer has a precompiled charsmap.
   bool get hasCharsmap =>
       _charsmap != null ||
-      _operations.any((operation) => operation.type == 'Precompiled');
-
-  /// Ordered Hugging Face normalizer operations, when present.
-  List<NormalizerOperation> get operations => List.unmodifiable(_operations);
+      operations.any((operation) => operation.type == 'Precompiled');
 
   /// Precompiled charsmap bytes for serialization.
   ///
@@ -89,7 +88,7 @@ class SpNormalizer {
   /// avoiding duplicate storage of both raw bytes and parsed structures.
   Uint8List? get precompiledCharsmapBytes {
     if (_charsmap != null) return _charsmap.toBytes();
-    for (final operation in _operations) {
+    for (final operation in operations) {
       if (operation.type == 'Precompiled') {
         return operation.precompiledCharsmap;
       }
@@ -100,10 +99,10 @@ class SpNormalizer {
   String normalize(String text) {
     if (text.isEmpty) return text;
 
-    if (_operations.isNotEmpty) {
+    if (operations.isNotEmpty) {
       var result = text;
-      for (var i = 0; i < _operations.length; i++) {
-        final operation = _operations[i];
+      for (var i = 0; i < operations.length; i++) {
+        final operation = operations[i];
         switch (operation.type) {
           case 'Precompiled':
             result = _compiledOperations[i]!.normalize(result);
@@ -133,7 +132,7 @@ class SpNormalizer {
   /// Track native Unigram source rune spans before escaping spaces.
   /// The synthetic prefix is anchored after any trimmed leading whitespace.
   (String, List<(int, int)?>) normalizeUnigramWithAlignment(String text) {
-    assert(_operations.isEmpty);
+    assert(operations.isEmpty);
     final alignment = <(int, int)?>[];
     return (_normalizeNative(text, alignment), alignment);
   }
