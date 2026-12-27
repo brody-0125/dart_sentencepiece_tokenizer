@@ -175,15 +175,25 @@ class ProtobufReader {
   }
 
   void _skipGroup() {
-    while (hasMore) {
+    // Count the opening tag already consumed by skipField.
+    const maxGroupDepth = 100;
+    var depth = 1;
+    while (depth > 0 && hasMore) {
       final tag = readTag();
       if (tag == null) break;
 
       final (_, wireType) = tag;
-      if (wireType == WireType.endGroup) {
-        break;
+      switch (wireType) {
+        case WireType.startGroup:
+          if (depth == maxGroupDepth) {
+            throw StateError('Protobuf group nesting exceeds $maxGroupDepth');
+          }
+          depth++;
+        case WireType.endGroup:
+          depth--;
+        default:
+          skipField(wireType);
       }
-      skipField(wireType);
     }
   }
 
