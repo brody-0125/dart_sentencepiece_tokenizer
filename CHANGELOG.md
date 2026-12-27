@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.4] - 2026-12-27
+
+### Fixed
+
+- Native Unigram now uses the model's unknown piece and combines adjacent
+  unknown characters into one token when byte fallback is off. Normalization
+  respects user-defined symbols and whitespace settings. Reserved labels
+  no longer match ordinary text. Token IDs, counts and source offsets can
+  change. See the [Native Unigram migration guide](doc/native-unigram-migration.md)
+  before updating cached counts or embedding indexes (#64).
+- Hugging Face Unigram now reads `model.byte_fallback` independently of the
+  decoder. Set it to `true` if you previously relied on a `ByteFallback`
+  decoder to enable byte encoding. If any byte is missing, the entire fused
+  unknown run receives one unknown ID (#64).
+- Hugging Face Unigram decoding now skips only registered special tokens
+  when requested. Without a decoder, it joins token labels with spaces (#64).
+- Byte fallback now preserves large token IDs in both BPE and Unigram
+  vocabularies (#64).
+
+### Changed
+
+- New JSON snapshots preserve native Unigram matching, Hugging Face added
+  token rules and Unigram decoder settings. Older snapshots retain their
+  previous behavior. To adopt the fixes, reload the original model, reapply
+  runtime token additions and save a new snapshot (#64).
+
 ## [1.4.3] - 2026-12-27
 
 ### Fixed
