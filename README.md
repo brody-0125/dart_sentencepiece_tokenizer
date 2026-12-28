@@ -643,6 +643,22 @@ the additions to preserve their origin.
 
 ## Testing
 
+CI checks 144 native BPE configurations against Python SentencePiece on
+every pull request and on pushes to `develop` and `main`. The 41,904 cases
+cover normalization, IDs, source offsets, JSON restoration, parallel
+encoding, optimized BPE IDs and decoding with and without special tokens.
+The reference uses the library's per-rune byte spans and UNKNOWN decoding
+rules. To rerun this job with Python 3.12 in a virtual environment, run
+
+```bash
+dart pub get
+python -m pip install sentencepiece==0.2.1 protobuf==7.37.1
+python scripts/bpe_unknown_parity.py
+```
+
+The network job also checks fixed-ID decoding, padding, truncation, paired
+inputs and worker results with pinned EmbeddingGemma and T5 models.
+
 To run the EmbeddingGemma BPE regression, set `EMBEDDINGGEMMA_MODEL` to
 the [model](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai/example/assets/models/sentencepiece.model)
 and `EMBEDDINGGEMMA_CORPUS` to the [reference JSON](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai_embeddings/test/fixtures/eg1_sentencepiece_reference.json).

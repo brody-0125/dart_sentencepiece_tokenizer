@@ -7,6 +7,7 @@ import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/algorithm/bpe_alg
 import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/model/model_proto.dart';
 import 'package:test/test.dart';
 
+import 'pinned_model_checks.dart';
 import 'precompiled_charsmap_builder.dart';
 
 // Python SentencePiece 0.2.3. A high-scoring x< competes with <a>.
@@ -224,7 +225,7 @@ void main() {
   final corpus = Platform.environment['EMBEDDINGGEMMA_CORPUS'];
   test(
     'EmbeddingGemma: exact reference IDs for both BPE paths',
-    () {
+    () async {
       final bytes = File(model!).readAsBytesSync();
       final data = File(corpus!).readAsBytesSync();
       expect(
@@ -253,7 +254,14 @@ void main() {
           reason: row['name'],
         );
       }
+      await checkPinnedModelRoutes(
+        m,
+        fixedIds: [23391, 138, 12392],
+        decoded: 'hello  world',
+        withSpecials: 'hello  world',
+      );
     },
+    timeout: const Timeout(Duration(minutes: 2)),
     skip: model == null || corpus == null
         ? 'Set EMBEDDINGGEMMA_MODEL and EMBEDDINGGEMMA_CORPUS to the pinned files'
         : false,

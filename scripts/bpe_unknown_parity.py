@@ -37,7 +37,7 @@ def move_unknown(model, layout):
         model.trainer_spec.ClearField("unk_id")
 
 
-def reference(tokenizer, text):
+def reference(tokenizer, decoder, text):
     pieces = tokenizer.encode_as_immutable_proto(text).pieces
     ids = [p.id for p in pieces]
     spans = [[p.begin, p.end] for p in pieces]
@@ -48,7 +48,9 @@ def reference(tokenizer, text):
         if (start == end == spans[j + 1][0] and tokenizer.is_byte(ids[j])
                 and tokenizer.is_byte(ids[j + 1])):
             spans[j] = spans[j + 1]
-    return [text, tokenizer.normalize(text), ids, spans]
+    without_unknown = [i for i in ids if i != tokenizer.unk_id()]
+    return [text, tokenizer.normalize(text), ids, spans,
+            decoder.decode(without_unknown), decoder.decode(ids)]
 
 
 def generate(directory):
@@ -77,9 +79,15 @@ def generate(directory):
                 move_unknown(model, layout)
             data = model.SerializeToString()
             tokenizer = sp.SentencePieceProcessor(model_proto=data)
+            # Use a separate decoder for Dart's two special-token policies.
+            # Keep the literal UNKNOWN label when requested. After filtering
+            # UNKNOWN, strip only the dummy prefix, not extra leading spaces.
+            model.trainer_spec.unk_surface = label
+            model.normalizer_spec.remove_extra_whitespaces = False
+            decoder = sp.SentencePieceProcessor(model_proto=model.SerializeToString())
             name = f"{label.encode().hex()}-{layout}-{int(fallback)}-{mode}"
             (directory / f"{name}.model").write_bytes(data)
-            rows = [reference(tokenizer, text) for text in texts]
+            rows = [reference(tokenizer, decoder, text) for text in texts]
             (directory / f"{name}.json").write_text(json.dumps(rows), encoding="utf-8")
 
 

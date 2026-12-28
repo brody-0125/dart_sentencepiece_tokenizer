@@ -47,6 +47,23 @@ jobs:
       - run: dart pub get
       - run: dart test
 
+  native-bpe-parity:
+    name: Native BPE parity (SentencePiece)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: dart pub get
+      - run: python -m pip install sentencepiece==0.2.1 protobuf==7.37.1
+      - name: Check native BPE and JSON snapshots against generated models
+        run: python scripts/bpe_unknown_parity.py >> "$GITHUB_STEP_SUMMARY"
+
   huggingface-fixtures:
     name: Hugging Face Fixtures (network)
     runs-on: ubuntu-latest
