@@ -1,0 +1,143 @@
+{
+  "sentencepiece": "0.2.3",
+  "options": {
+    "enable_sampling": false,
+    "add_bos": false,
+    "add_eos": false
+  },
+  "sha256": {
+    "T5": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86",
+    "XLMR": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"
+  },
+  "cases": {
+    "korean_emoji": {
+      "input": "한글😀",
+      "T5": [
+        3,
+        2
+      ],
+      "XLMR": [
+        170251,
+        244217
+      ]
+    },
+    "japanese": {
+      "input": "日本語",
+      "T5": [
+        3,
+        2
+      ],
+      "XLMR": [
+        5,
+        98448
+      ]
+    },
+    "chinese": {
+      "input": "中文",
+      "T5": [
+        3,
+        2
+      ],
+      "XLMR": [
+        5,
+        32094
+      ]
+    },
+    "chinese_spans": {
+      "input": "中文 文字",
+      "T5": [
+        3,
+        2,
+        3,
+        2
+      ],
+      "XLMR": [
+        5,
+        32094,
+        5,
+        21199
+      ]
+    },
+    "greek_query": {
+      "input": "query: αβγ",
+      "T5": [
+        11417,
+        10,
+        3,
+        2
+      ],
+      "XLMR": [
+        40,
+        1293,
+        11,
+        5960,
+        5078,
+        4801
+      ]
+    },
+    "english": {
+      "input": "hello world",
+      "T5": [
+        21820,
+        296
+      ],
+      "XLMR": [
+        33599,
+        30,
+        8998
+      ]
+    },
+    "english_punctuation": {
+      "input": "Hello, world!",
+      "T5": [
+        8774,
+        6,
+        296,
+        55
+      ],
+      "XLMR": [
+        35377,
+        3,
+        8998,
+        37
+      ]
+    },
+    "empty": {
+      "input": "",
+      "T5": [],
+      "XLMR": []
+    },
+    "spaces": {
+      "input": "  hello   world  ",
+      "T5": [
+        21820,
+        296
+      ],
+      "XLMR": [
+        33599,
+        30,
+        8998
+      ]
+    },
+    "hangul_nfc": {
+      "input": "한글",
+      "T5": [
+        3,
+        2
+      ],
+      "XLMR": [
+        170251
+      ]
+    },
+    "hangul_nfd": {
+      "input": "한글",
+      "T5": [
+        3,
+        2
+      ],
+      "XLMR": [
+        170251
+      ]
+    }
+  }
+}
