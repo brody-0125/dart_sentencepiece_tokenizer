@@ -74,3 +74,11 @@ jobs:
         run: |
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/Aaalice233/Aaalice_NAI_Launcher/599f78642c42e3b16e33c5d84988efd459d4e25d/assets/data/tokenizers/t5_spiece.model" -o "$T5_SPIECE_MODEL"
           dart test test/native_unigram_unknown_test.dart
+      - name: Compare native token IDs with Python SentencePiece
+        env:
+          EMBEDDINGGEMMA_MODEL: ${{ runner.temp }}/sentencepiece.model
+          T5_SPIECE_MODEL: ${{ runner.temp }}/t5_spiece.model
+        run: |
+          python3 -m venv "$RUNNER_TEMP/parity"
+          "$RUNNER_TEMP/parity/bin/python" -m pip install sentencepiece==0.2.1
+          "$RUNNER_TEMP/parity/bin/python" scripts/python_parity.py --strict "$EMBEDDINGGEMMA_MODEL" "$T5_SPIECE_MODEL" >> "$GITHUB_STEP_SUMMARY"
