@@ -6,7 +6,7 @@
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Compatible-FF6600)
 
-A lightweight, pure Dart implementation of SentencePiece tokenizer. Supports BPE (Gemma), Unigram (Llama), and SentencePiece-oriented Hugging Face `tokenizer.json` pipelines.
+A lightweight, pure Dart implementation of SentencePiece tokenizer. Load SentencePiece `.model` files in Flutter, on the web or on a server without FFI or native libraries. Supports BPE, Unigram and selected Hugging Face `tokenizer.json` pipelines.
 
 ## Contributors
 
@@ -28,6 +28,8 @@ A lightweight, pure Dart implementation of SentencePiece tokenizer. Supports BPE
 - **Well Tested** - 421 tests by default, plus an optional MiniLM check and 38 Hugging Face network fixture cases
 
 ## Compatibility matrix
+
+[Model fixtures](doc/supported-models.md) · [Choosing a tokenizer](doc/tokenizer-comparison.md)
 
 Choose the loader by file format. Model names alone do not identify the
 tokenization algorithm or the preprocessing pipeline.
@@ -55,6 +57,36 @@ dependencies:
 ```
 
 ## Quick Start
+
+### Flutter assets (mobile and web)
+
+Register the model under the existing Flutter section of your app's
+`pubspec.yaml` and run `flutter pub get`.
+
+```yaml
+flutter:
+  assets:
+    - assets/tokenizer.model
+```
+
+```dart
+import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
+import 'package:flutter/services.dart';
+
+Future<SentencePieceTokenizer> loadTokenizer() async {
+  final data = await rootBundle.load('assets/tokenizer.model');
+  return SentencePieceTokenizer.fromBytes(
+    data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+  );
+}
+```
+
+Call `final tokenizer = await loadTokenizer();` after Flutter binding
+initialization. Reuse it for subsequent calls to `tokenizer.encode(text).ids`.
+See [Flutter integration](doc/flutter-integration.md) for loading and
+[Python compatibility](doc/python-compatibility.md) for token ID checks.
+
+### Dart file system
 
 ```dart
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
