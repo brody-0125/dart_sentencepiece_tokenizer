@@ -53,7 +53,7 @@ Requires Dart SDK `>=3.10.7 <4.0.0`. CI tests Dart 3.10 through
 
 ```yaml
 dependencies:
-  dart_sentencepiece_tokenizer: ^1.4.3
+  dart_sentencepiece_tokenizer: ^1.4.4
 ```
 
 ## Quick Start
