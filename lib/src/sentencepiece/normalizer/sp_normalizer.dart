@@ -13,6 +13,8 @@ class SpNormalizer {
   final bool escapeWhitespaces;
   final String normalizerName;
   final bool _nativeUnigram;
+  final bool nativeBpe;
+  final bool treatWhitespaceAsSuffix;
   final PrecompiledCharsmap? _charsmap;
   final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
 
@@ -26,6 +28,8 @@ class SpNormalizer {
     this.escapeWhitespaces = true,
     this.normalizerName = '',
     bool nativeUnigram = false,
+    this.nativeBpe = false,
+    this.treatWhitespaceAsSuffix = false,
     PrecompiledCharsmap? charsmap,
     Iterable<TrieMatch> Function(String)? userDefinedMatches,
     List<NormalizerOperation> operations = const [],
@@ -38,7 +42,10 @@ class SpNormalizer {
     NormalizerSpec spec, {
     bool nativeUnigram = false,
     Iterable<TrieMatch> Function(String)? userDefinedMatches,
+    bool nativeBpe = false,
+    bool treatWhitespaceAsSuffix = false,
     TrieMatch? Function(String, int)? unigramPrefix,
+    TrieMatch? Function(String, int)? bpePrefix,
   }) {
     PrecompiledCharsmap? charsmap;
     final charsmapBytes = spec.operations.isEmpty
@@ -47,7 +54,7 @@ class SpNormalizer {
     if (charsmapBytes != null && charsmapBytes.isNotEmpty) {
       charsmap = PrecompiledCharsmap.fromBytes(
         charsmapBytes,
-        userDefinedPrefix: unigramPrefix,
+        userDefinedPrefix: nativeBpe ? bpePrefix : unigramPrefix,
       );
     }
     final normalizer = SpNormalizer(
@@ -56,6 +63,8 @@ class SpNormalizer {
       escapeWhitespaces: spec.escapeWhitespaces,
       normalizerName: spec.name,
       nativeUnigram: nativeUnigram,
+      nativeBpe: nativeBpe,
+      treatWhitespaceAsSuffix: treatWhitespaceAsSuffix,
       charsmap: charsmap,
       userDefinedMatches: userDefinedMatches,
       operations: spec.operations,
@@ -129,21 +138,25 @@ class SpNormalizer {
     return _normalizeNative(text, null);
   }
 
-  /// Track native Unigram source rune spans before escaping spaces.
+  /// Backward-compatible Unigram entry point for [normalizeWithAlignment].
+  (String, List<(int, int)?>) normalizeUnigramWithAlignment(String text) =>
+      normalizeWithAlignment(text);
+
+  /// Track source rune spans before escaping spaces.
   /// The synthetic prefix is anchored after any trimmed leading whitespace.
-  (String, List<(int, int)?>) normalizeUnigramWithAlignment(String text) {
+  (String, List<(int, int)?>) normalizeWithAlignment(String text) {
     assert(operations.isEmpty);
     final alignment = <(int, int)?>[];
     return (_normalizeNative(text, alignment), alignment);
   }
 
   String _normalizeNative(String text, List<(int, int)?>? alignment) {
+    if (nativeBpe) return _normalizeBpe(text, alignment);
     var result = text;
 
     // Step 1: Apply precompiled charsmap normalization (NFKC-like)
     if (_charsmap case final charsmap?) {
-      // BPE freezes whole segments. Native Unigram instead checks for a
-      // protected prefix only at the current position in the charsmap.
+      // Legacy BPE snapshots freeze whole segments before mapping.
       final matches = _userDefinedMatches?.call(text);
       var start = 0;
       final buffer = StringBuffer();
@@ -241,6 +254,99 @@ class SpNormalizer {
     }
 
     return result;
+  }
+
+  // SentencePiece folds spaces between normalization units. A matched
+  // symbol or a charsmap replacement is one unit, even if it expands to
+  // several runes. Each output rune starts at that unit's source position.
+  String _normalizeBpe(String text, List<(int, int)?>? alignment) {
+    if (text.isEmpty) return '';
+    final marker = escapeWhitespaces ? kSpaceSymbol.codeUnitAt(0) : 0x20;
+    final output = StringBuffer();
+    var prefixStart = 0;
+    var leading = removeExtraWhitespaces;
+    var skipSpaces = removeExtraWhitespaces;
+    var trailing = 0;
+
+    // Consume one mapped rune. A zero-width span means that the next
+    // rune still belongs to this unit.
+    void consume(int rune, int start, int end) {
+      // Only a unit containing exactly one space moves the dummy anchor.
+      if (leading && start == prefixStart && rune == 0x20 && end > start) {
+        prefixStart = end;
+        return;
+      }
+      leading = false;
+      if (rune == 0x20 && skipSpaces) return;
+      final value = rune == 0x20 ? marker : rune;
+      output.writeCharCode(value);
+      alignment?.add((start, start));
+      trailing = value == marker ? trailing + 1 : 0;
+      skipSpaces = removeExtraWhitespaces && rune == 0x20 && end > start;
+    }
+
+    if (_charsmap case final map?) {
+      // A rule at the current cursor can consume a later symbol. Cutting
+      // the input at every symbol first would prevent e + acute -> é.
+      final spans = <(int, int)?>[];
+      final mapped = map.normalize(text, alignment: spans);
+      for (final (i, rune) in mapped.runes.indexed) {
+        final (start, end) = spans[i]!;
+        consume(rune, start, end);
+      }
+    } else {
+      // Identity models have no charsmap to supply unit boundaries.
+      var cursor = 0;
+      var base = 0;
+      void plainUntil(int end) {
+        for (final rune in text.substring(cursor, end).runes) {
+          consume(rune, base, base + 1);
+          base++;
+        }
+      }
+
+      for (final match
+          in _userDefinedMatches?.call(text) ?? const <TrieMatch>[]) {
+        plainUntil(match.start);
+        final length = match.token.runes.length;
+        for (final (i, rune) in match.token.runes.indexed) {
+          consume(rune, base, i + 1 == length ? base + length : base);
+        }
+        base += length;
+        cursor = match.end;
+      }
+      plainUntil(text.length);
+    }
+
+    final trim = removeExtraWhitespaces ? trailing : 0;
+    final keep = output.length - trim;
+    final suffix = addDummyPrefix && treatWhitespaceAsSuffix;
+    // A suffix is added after trimming, unless the initial scan consumed
+    // the entire input as individual spaces.
+    if (removeExtraWhitespaces &&
+        keep == 0 &&
+        (!suffix || prefixStart == text.runes.length)) {
+      alignment?.clear();
+      return '';
+    }
+    if (alignment != null) {
+      if (addDummyPrefix && !suffix) {
+        alignment.insert(0, (prefixStart, prefixStart));
+      }
+      final count = alignment.length - trim;
+      final boundary = trim > 0 ? alignment[count]!.$1 : text.runes.length;
+      alignment.length = count;
+      // Each next start closes the preceding span, including deleted input.
+      for (var i = 0; i < count; i++) {
+        final end = i + 1 < count ? alignment[i + 1]!.$1 : boundary;
+        alignment[i] = (alignment[i]!.$1, end);
+      }
+      if (suffix) alignment.add((boundary, boundary));
+    }
+    final content = output.toString().substring(0, keep);
+    if (!addDummyPrefix) return content;
+    final dummy = String.fromCharCode(marker);
+    return suffix ? content + dummy : dummy + content;
   }
 
   String _collapseWhitespaces(String text, List<(int, int)?>? alignment) {

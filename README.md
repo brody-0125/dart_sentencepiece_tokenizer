@@ -37,7 +37,7 @@ tokenization algorithm or the preprocessing pipeline.
 | Source | Loader | Support and limits |
 | --- | --- | --- |
 | SentencePiece Unigram (`.model`, `.spm`) | `SentencePieceTokenizer.fromBytes` or `fromModelFile` | Native normalization, unknown runs and byte fallback. [Check output changes when upgrading](doc/native-unigram-migration.md). |
-| SentencePiece BPE (`.model`, `.spm`) | `SentencePieceTokenizer.fromBytes` or `fromModelFile` | Native BPE merges, user-defined symbols and byte fallback. Native Unigram rules do not apply. |
+| SentencePiece BPE (`.model`, `.spm`) | `SentencePieceTokenizer.fromBytes` or `fromModelFile` | Native BPE merges, user-defined symbols and byte fallback. [Check whitespace handling when upgrading](#native-bpe-whitespace-and-user-defined-symbols). |
 | Hugging Face Unigram (`tokenizer.json`) | `HuggingFaceTokenizerLoader` or `TokenizerJsonLoader` | `model.vocab` contains `[token, score]` pairs. `model.byte_fallback` controls encoding independently of the decoder. |
 | Hugging Face BPE (`tokenizer.json`) | `HuggingFaceTokenizerLoader` or `TokenizerJsonLoader` | Requires a token-to-ID object. Array vocabularies are unsupported. Merge entries accept strings or pairs. |
 | Package JSON snapshot (`toJson()`) | `TokenizerJsonLoader` | Preserves the matching rules recorded at export. Older snapshots retain legacy behavior. |
@@ -622,20 +622,47 @@ Normalization and reserved-piece handling can also change IDs and offsets.
 See the [Native Unigram migration guide](doc/native-unigram-migration.md)
 for examples and upgrade checks.
 
-### Native BPE user-defined symbols
+### Native BPE whitespace and user-defined symbols
+
+When loading a BPE protobuf, pass the original text to the tokenizer.
+If you prepend a space to compensate for a missing dummy prefix, remove
+that workaround. With `add_dummy_prefix` enabled and
+`remove_extra_whitespaces` disabled, `" hello"` now becomes `▁▁hello`
+when spaces are escaped. An extra space in application code would add a
+third marker. Models with `treat_whitespace_as_suffix` enabled put the
+dummy marker at the end instead. After trimming, a standalone dummy
+suffix has a zero-width span at the start of the trimmed whitespace,
+or at the end of the input if nothing was trimmed.
+
+Whitespace folding only affects ASCII spaces after character mapping.
+An identity map preserves tabs and newlines. Without byte fallback,
+consecutive unknown characters (including an unknown CRLF pair) share
+one unknown ID and one source span. The vocabulary's `UNKNOWN` entry
+determines the ID even when the trainer omits `unk_id`. Its label is
+still available by ID, but cannot participate in BPE merges. Check
+saved IDs and token budgets for inputs containing runs of unknown
+characters or the literal spelling of a custom unknown label.
+
+A user-defined symbol counts as one normalization unit. For example, if
+two spaces form a symbol, `"hello  world"` retains both internal spaces
+during folding. Escaping then converts them to `▁▁`. Both markers start
+at the same original rune position, so the first can have a zero-width
+span.
 
 Both BPE implementations preserve the longest model-defined `USER_DEFINED`
-match. Native character mapping skips those literal spans. Whitespace
+match. Native BPE checks for a symbol at the current position before
+applying a character mapping. A mapping that starts earlier can consume
+a later symbol, such as a combining accent in `e\u0301`. Whitespace
 normalization still applies to the whole input, and BPE matches symbols in
 the resulting normalized text. A piece containing a literal space therefore
 cannot match an escaped `▁` unless the vocabulary uses that spelling.
-Custom multi-character charsmap rules spanning a protected boundary are
-not applied across it. Runtime additions and Hugging Face added tokens
+Runtime additions and Hugging Face added tokens
 keep their existing matching rules.
 
 ### JSON snapshot compatibility
 
-New JSON snapshots preserve native Unigram matching with `native_unigram`
+New JSON snapshots preserve native BPE behavior with `native_bpe`,
+native Unigram matching with `native_unigram`,
 and explicit Hugging Face matching rules with `added_tokens`. Snapshots
 without these fields retain legacy behavior. Reload the original model to
 recover missing provenance or matching rules.
@@ -647,6 +674,22 @@ includes runtime additions, recreate it from the original model and reapply
 the additions to preserve their origin.
 
 ## Testing
+
+CI checks 144 native BPE configurations against Python SentencePiece on
+every pull request and on pushes to `develop` and `main`. The 41,904 cases
+cover normalization, IDs, source offsets, JSON restoration, parallel
+encoding, optimized BPE IDs and decoding with and without special tokens.
+The reference uses the library's per-rune byte spans and UNKNOWN decoding
+rules. To rerun this job with Python 3.12 in a virtual environment, run
+
+```bash
+dart pub get
+python -m pip install sentencepiece==0.2.1 protobuf==7.37.1
+python scripts/bpe_unknown_parity.py
+```
+
+The network job also checks fixed-ID decoding, padding, truncation, paired
+inputs and worker results with pinned EmbeddingGemma and T5 models.
 
 To run the EmbeddingGemma BPE regression, set `EMBEDDINGGEMMA_MODEL` to
 the [model](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai/example/assets/models/sentencepiece.model)

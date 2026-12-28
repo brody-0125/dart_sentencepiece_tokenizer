@@ -6,6 +6,7 @@ import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/model/model_proto.dart';
 import 'package:test/test.dart';
 
+import 'pinned_model_checks.dart';
 import 'precompiled_charsmap_builder.dart';
 
 List<int> _field(int tag, List<int> data) => [tag, data.length, ...data];
@@ -510,7 +511,7 @@ void main() {
   final path = Platform.environment['T5_SPIECE_MODEL'];
   test(
     'T5 downstream IDs and source rune spans (SentencePiece 0.2.3)',
-    () {
+    () async {
       final bytes = File(path!).readAsBytesSync();
       expect(
         sha256.convert(bytes).toString(),
@@ -538,7 +539,14 @@ void main() {
         expect(e.ids, ids, reason: text);
         expect(e.offsets, offsets, reason: text);
       }
+      await checkPinnedModelRoutes(
+        t,
+        fixedIds: [3, 9, 2, 115],
+        decoded: 'ab',
+        withSpecials: 'a<unk>b',
+      );
     },
+    timeout: const Timeout(Duration(minutes: 2)),
     skip: path == null
         ? 'Set T5_SPIECE_MODEL to the pinned model from #54'
         : false,

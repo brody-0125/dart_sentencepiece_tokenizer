@@ -24,7 +24,10 @@ class BpeAlgorithm implements TokenizationAlgorithm {
   BpeAlgorithm({required this.vocab, this.byteFallback = false});
 
   @override
-  List<int> tokenize(String text) => vocab.tokenizeBpe(text, _merge);
+  List<int> tokenize(
+    String text, {
+    void Function(int id, int start, int end)? emit,
+  }) => vocab.tokenizeBpe(text, _merge, emit: emit);
 
   List<int> _merge(String text) {
     if (text.isEmpty) return [];
@@ -76,7 +79,7 @@ class BpeAlgorithm implements TokenizationAlgorithm {
       }
 
       // Check if character exists in vocabulary
-      if (vocab.contains(char)) {
+      if (vocab.bpeSymbolId(char) != null) {
         addNode(char);
       } else if (byteFallback) {
         // Encode as UTF-8 bytes and use byte tokens
@@ -107,8 +110,8 @@ class BpeAlgorithm implements TokenizationAlgorithm {
     }
 
     final merged = left + right;
-    if (vocab.contains(merged)) {
-      final id = vocab.pieceToId(merged);
+    final id = vocab.bpeSymbolId(merged);
+    if (id != null) {
       final score = vocab.getScore(id);
       final result = (merged, score);
       _mergeCache[cacheKey] = result;
