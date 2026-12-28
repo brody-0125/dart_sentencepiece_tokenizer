@@ -675,6 +675,48 @@ the additions to preserve their origin.
 
 ## Testing
 
+### Native Unigram regression
+
+The network job compares raw SentencePiece IDs for T5 and XLM-R against
+[committed Python results](test/fixtures/native_unigram.json). Both binaries
+are Unigram models, including XLM-R's `sentencepiece.bpe.model`. These IDs
+exclude any Hugging Face remapping, sampling, BOS and EOS.
+
+The publicly available [T5 file from #54](https://github.com/brody-0125/dart_sentencepiece_tokenizer/issues/54)
+has the same SHA-256 as [Google T5 Small](https://huggingface.co/google-t5/t5-small/tree/df1b051c49625cf57a3d0d8d3863ed4d13564fe4)
+(Apache-2.0). [FacebookAI XLM-R Base](https://huggingface.co/FacebookAI/xlm-roberta-base/tree/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089)
+lists MIT. The test checks both SHA-256 digests before loading the models.
+
+To download the pinned files outside the repository and run both checks:
+
+```bash
+models=$(mktemp -d)
+export T5_SPIECE_MODEL="$models/t5_spiece.model"
+export XLMR_SPIECE_MODEL="$models/sentencepiece.bpe.model"
+curl -fsSL https://raw.githubusercontent.com/Aaalice233/Aaalice_NAI_Launcher/599f78642c42e3b16e33c5d84988efd459d4e25d/assets/data/tokenizers/t5_spiece.model -o "$T5_SPIECE_MODEL"
+curl -fsSL https://huggingface.co/FacebookAI/xlm-roberta-base/resolve/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089/sentencepiece.bpe.model -o "$XLMR_SPIECE_MODEL"
+RUN_NATIVE_UNIGRAM_TESTS=1 dart test test/native_unigram_regression_test.dart
+```
+
+For offline runs, set either model path to an existing file and omit
+`RUN_NATIVE_UNIGRAM_TESTS`. With neither path set, `dart test` validates
+the reference data and skips model loading. CI sets the flag to require
+both files. This comparison needs no Python installation.
+
+To explicitly regenerate the reference, set both paths above and run
+these commands in a separate Python virtual environment:
+
+```bash
+python -m pip install sentencepiece==0.2.3
+python scripts/generate_native_unigram.py
+git diff -- test/fixtures/native_unigram.json
+```
+
+Review the raw inputs and every changed ID before committing. Keep the
+required inputs in the Dart test in sync with intentional corpus changes.
+
+### Native BPE and model integration tests
+
 CI checks 144 native BPE configurations against Python SentencePiece on
 every pull request and on pushes to `develop` and `main`. The 41,904 cases
 cover normalization, IDs, source offsets, JSON restoration, parallel

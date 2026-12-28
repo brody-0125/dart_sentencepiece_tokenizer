@@ -194,10 +194,14 @@ def load_sentencepiece_model(model_path: str) -> spm.SentencePieceProcessor:
     return sp
 
 
+def encode_ids(sp: spm.SentencePieceProcessor, text: str, **options):
+    return sp.EncodeAsIds(text, **options)
+
+
 def encode_text(sp: spm.SentencePieceProcessor, text: str) -> dict:
     """Encode text and return detailed results."""
     pieces = sp.EncodeAsPieces(text)
-    ids = sp.EncodeAsIds(text)
+    ids = encode_ids(sp, text)
 
     return {
         "tokens": pieces,

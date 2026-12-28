@@ -91,6 +91,14 @@ jobs:
         run: |
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/Aaalice233/Aaalice_NAI_Launcher/599f78642c42e3b16e33c5d84988efd459d4e25d/assets/data/tokenizers/t5_spiece.model" -o "$T5_SPIECE_MODEL"
           dart test test/native_unigram_unknown_test.dart
+      - name: Check native Unigram IDs against committed references
+        env:
+          RUN_NATIVE_UNIGRAM_TESTS: "1"
+          T5_SPIECE_MODEL: ${{ runner.temp }}/t5_spiece.model
+          XLMR_SPIECE_MODEL: ${{ runner.temp }}/sentencepiece.bpe.model
+        run: |
+          curl -fsSL --retry 3 "https://huggingface.co/FacebookAI/xlm-roberta-base/resolve/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089/sentencepiece.bpe.model" -o "$XLMR_SPIECE_MODEL"
+          dart test test/native_unigram_regression_test.dart
       - name: Compare native token IDs with Python SentencePiece
         env:
           EMBEDDINGGEMMA_MODEL: ${{ runner.temp }}/sentencepiece.model
