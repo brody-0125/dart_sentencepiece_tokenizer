@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 import 'package:test/test.dart';
+
+import '../tool/fixtures/store.dart';
 
 const _runNetworkTests = 'RUN_HF_NETWORK_TESTS';
 
@@ -48,24 +49,17 @@ class _HfPairCase {
 class _HfFixture {
   const _HfFixture({
     required this.name,
-    required this.repository,
-    required this.revision,
-    required this.sha256,
+    required this.id,
     required this.cases,
     this.pairCases,
     this.batchCases,
   });
 
   final String name;
-  final String repository;
-  final String revision;
-  final String sha256;
+  final String id;
   final List<_HfCase> cases;
   final List<_HfPairCase>? pairCases;
   final List<_HfCase>? batchCases;
-
-  String get url =>
-      'https://huggingface.co/$repository/resolve/$revision/tokenizer.json';
 }
 
 // Revisions and hashes are intentionally fixed. Golden values were generated
@@ -74,9 +68,7 @@ class _HfFixture {
 final _fixtures = <_HfFixture>[
   const _HfFixture(
     name: 'XLM-R',
-    repository: 'FacebookAI/xlm-roberta-base',
-    revision: 'e73636d4f797dec63c3081bb6ed5c7b0bb3f2089',
-    sha256: 'a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c',
+    id: 'hf-xlm-r',
     cases: [
       _HfCase(
         input: 'Hello world',
@@ -165,9 +157,7 @@ final _fixtures = <_HfFixture>[
   ),
   const _HfFixture(
     name: 'multilingual E5',
-    repository: 'intfloat/multilingual-e5-small',
-    revision: '614241f622f53c4eeff9890bdc4f31cfecc418b3',
-    sha256: '0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39',
+    id: 'hf-e5',
     cases: [
       _HfCase(
         input: 'Hello world',
@@ -198,9 +188,7 @@ final _fixtures = <_HfFixture>[
   ),
   const _HfFixture(
     name: 'multilingual MiniLM',
-    repository: 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2',
-    revision: 'e8f8c211226b894fcb81acc59f3b34ba3efd5f42',
-    sha256: '2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8',
+    id: 'hf-minilm',
     cases: [
       _HfCase(
         input: 'Hello world',
@@ -244,9 +232,7 @@ final _fixtures = <_HfFixture>[
   ),
   const _HfFixture(
     name: 'T5',
-    repository: 'google-t5/t5-base',
-    revision: 'a9723ea7f1b39c1eae772870f3b547bf6ef7e6c1',
-    sha256: 'd2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066',
+    id: 'hf-t5',
     cases: [
       _HfCase(
         input: 'Hello world',
@@ -306,9 +292,7 @@ final _fixtures = <_HfFixture>[
   // they fetch pinned tokenizer.json files from Hugging Face.
   _HfFixture(
     name: 'SigLIP2 / Gemma BPE',
-    repository: 'onnx-community/siglip2-base-patch16-224-ONNX',
-    revision: 'ba1f3b0843f24bc5417d38e19c37b287d719b2f4',
-    sha256: 'cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322',
+    id: 'hf-siglip2',
     cases: [
       _HfCase(
         input: 'Hello world',
@@ -409,9 +393,7 @@ final _fixtures = <_HfFixture>[
   ),
   _HfFixture(
     name: 'Gemma-compatible BPE',
-    repository: 'pcuenq/gemma-tokenizer',
-    revision: '2d1305b81cafe73519bfa0319d00eb8b79f412a6',
-    sha256: '3f289bc05132635a8bc7aca7aa21255efd5e18f3710f43e3cdb96bcd41be4922',
+    id: 'hf-gemma',
     cases: [
       _HfCase(
         input: 'room 101 at 3:45pm',
@@ -527,9 +509,7 @@ final _fixtures = <_HfFixture>[
   ),
   const _HfFixture(
     name: 'Llama BPE',
-    repository: 'hf-internal-testing/llama-tokenizer',
-    revision: 'd02ad6cb9dd2c2296a6332199fa2fdca5938fef0',
-    sha256: '8eea70c4866c4f1320ba096fc986ac82038a8374dbe135212ba7628835b4a6f1',
+    id: 'hf-llama',
     cases: [
       _HfCase(
         input: 'Hello world',
@@ -543,34 +523,10 @@ final _fixtures = <_HfFixture>[
   ),
 ];
 
-Future<List<int>> _fetchBytes(HttpClient client, String url) async {
-  final request = await client
-      .getUrl(Uri.parse(url))
-      .timeout(const Duration(seconds: 30));
-  request.followRedirects = true;
-  final response = await request.close().timeout(const Duration(seconds: 60));
-  expect(response.statusCode, HttpStatus.ok);
-  return response
-      .fold<List<int>>(<int>[], (bytes, chunk) {
-        bytes.addAll(chunk);
-        return bytes;
-      })
-      .timeout(const Duration(seconds: 60));
-}
-
 Future<SentencePieceTokenizer> _loadFixture(_HfFixture fixture) async {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 30);
-  try {
-    final bytes = await _fetchBytes(client, fixture.url);
-    expect(
-      sha256.convert(bytes).toString(),
-      fixture.sha256,
-      reason: '${fixture.repository}@${fixture.revision}',
-    );
-    return TokenizerJsonLoader.fromJsonString(utf8.decode(bytes));
-  } finally {
-    client.close(force: true);
-  }
+  final file = fixtures[fixture.id].files.single;
+  final path = await file.obtain();
+  return TokenizerJsonLoader.fromJsonString(utf8.decode(file.read(path)));
 }
 
 void _expectEncoding(
@@ -619,7 +575,8 @@ void _expectEncoding(
 
 void main() {
   for (final fixture in _fixtures) {
-    group('pinned Hugging Face fixture: ${fixture.name}', () {
+    if (!selected(fixture.id)) continue;
+    group('[${fixture.id}]', () {
       SentencePieceTokenizer? tokenizer;
       Object? loadError;
       StackTrace? loadStack;
@@ -650,7 +607,7 @@ void main() {
         return false;
       }
 
-      test('loads fixture', () {
+      test('load ${fixture.name}', () {
         if (Platform.environment[_runNetworkTests] != '1') {
           markTestSkipped(
             'Set $_runNetworkTests=1 to run Hugging Face fixtures',
@@ -663,8 +620,8 @@ void main() {
         expect(tokenizer, isNotNull);
       });
 
-      for (final expected in fixture.cases) {
-        test('encodes ${expected.input}', () {
+      for (final (i, expected) in fixture.cases.indexed) {
+        test('single/$i ${jsonEncode(expected.input)}', () {
           if (skipUnavailable()) return;
           _expectEncoding(
             tokenizer!,
@@ -674,8 +631,9 @@ void main() {
         });
       }
 
-      for (final pair in fixture.pairCases ?? const <_HfPairCase>[]) {
-        test('encodes pair ${pair.firstInput} / ${pair.secondInput}', () {
+      for (final (i, pair)
+          in (fixture.pairCases ?? const <_HfPairCase>[]).indexed) {
+        test('pair/$i ${jsonEncode([pair.firstInput, pair.secondInput])}', () {
           if (skipUnavailable()) return;
           _expectEncoding(
             tokenizer!,
@@ -688,7 +646,7 @@ void main() {
       final batchCases = fixture.batchCases;
       if (batchCases != null) {
         for (var i = 0; i < batchCases.length; i++) {
-          test('encodes batch item $i: ${batchCases[i].input}', () {
+          test('batch/$i ${jsonEncode(batchCases[i].input)}', () {
             if (skipUnavailable()) return;
             final batch = tokenizer!.encodeBatch(
               batchCases.map((expected) => expected.input).toList(),

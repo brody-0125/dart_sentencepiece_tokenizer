@@ -7,6 +7,8 @@ import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/model/protobuf_reader.dart';
 import 'package:test/test.dart';
 
+import '../tool/fixtures/store.dart';
+
 // These small protobuf fields have single-byte lengths.
 List<int> _field(int tag, List<int> data) => [tag, data.length, ...data];
 
@@ -70,15 +72,13 @@ void main() {
     expect(t.normalizer.normalizerName, 'identity');
     expect(t.encode('x', addSpecialTokens: false).ids, [3]);
   });
-  // SHA-pinned model from issue #50, flutter_edge_ai at 1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf.
+  // Pinned EmbeddingGemma model from issue #50.
   final path = Platform.environment['EMBEDDINGGEMMA_MODEL'];
   test(
-    'EmbeddingGemma vocabulary matches SentencePiece in both directions',
+    '[native-embeddinggemma] vocabulary matches SentencePiece in both directions',
     () {
-      final bytes = File(path!).readAsBytesSync();
-      expect(
-        sha256.convert(bytes).toString(),
-        'd6daa52d93d7aad10e8388bd526c4e501d914b47177398d1d9621f1fe48438c7',
+      final bytes = fixtures['native-embeddinggemma'].files.first.read(
+        File(path!),
       );
       final t = SentencePieceTokenizer.fromBytes(bytes);
       const pieces = [

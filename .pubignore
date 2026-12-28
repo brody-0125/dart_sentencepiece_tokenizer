@@ -4,6 +4,8 @@
 .dart_tool/
 
 # Test and benchmark
+tool/fixtures.dart
+tool/fixtures/
 test/
 benchmark/
 coverage/

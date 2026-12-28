@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/model/model_proto.dart';
 import 'package:test/test.dart';
 
+import '../tool/fixtures/store.dart';
 import 'pinned_model_checks.dart';
 import 'precompiled_charsmap_builder.dart';
 
@@ -509,16 +509,15 @@ void main() {
     expect(e.offsets, [(0, 0), (0, 10000), (10000, 10001), (10001, 12001)]);
   });
   final path = Platform.environment['T5_SPIECE_MODEL'];
-  test(
-    'T5 downstream IDs and source rune spans (SentencePiece 0.2.3)',
-    () async {
-      final bytes = File(path!).readAsBytesSync();
-      expect(
-        sha256.convert(bytes).toString(),
-        'd60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86',
-      );
-      final t = SentencePieceTokenizer.fromBytes(bytes);
-      for (final (text, ids, offsets) in [
+  group(
+    '[native-t5]',
+    () {
+      late SentencePieceTokenizer t;
+      setUpAll(() {
+        final file = fixtures['native-t5'].files.single;
+        t = SentencePieceTokenizer.fromBytes(file.read(File(path!)));
+      });
+      for (final (i, (text, ids, offsets)) in [
         ('中中<unk>', [3, 2, 6513, 3155], [(0, 0), (0, 3), (3, 6), (6, 7)]),
         ('中中<pad>', [3, 2, 5612, 3155], [(0, 0), (0, 3), (3, 6), (6, 7)]),
         ('\u0001\t中', [3, 2], [(0, 2), (2, 3)]),
@@ -534,17 +533,21 @@ void main() {
         ('中\t中', [3, 2, 3, 2], [(0, 0), (0, 1), (1, 2), (2, 3)]),
         ('中文  文字', [3, 2, 3, 2], [(0, 0), (0, 2), (2, 4), (4, 6)]),
         ('hello world', [21820, 296], [(0, 5), (5, 11)]),
-      ]) {
-        final e = t.encode(text.trim(), addSpecialTokens: false);
-        expect(e.ids, ids, reason: text);
-        expect(e.offsets, offsets, reason: text);
+      ].indexed) {
+        test('offsets/$i ${jsonEncode(text)}', () {
+          final e = t.encode(text, addSpecialTokens: false);
+          expect(e.ids, ids, reason: text);
+          expect(e.offsets, offsets, reason: text);
+        });
       }
-      await checkPinnedModelRoutes(
-        t,
-        fixedIds: [3, 9, 2, 115],
-        decoded: 'ab',
-        withSpecials: 'a<unk>b',
-      );
+      test('routes', () async {
+        await checkPinnedModelRoutes(
+          t,
+          fixedIds: [3, 9, 2, 115],
+          decoded: 'ab',
+          withSpecials: 'a<unk>b',
+        );
+      });
     },
     timeout: const Timeout(Duration(minutes: 2)),
     skip: path == null

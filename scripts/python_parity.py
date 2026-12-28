@@ -26,11 +26,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("models", nargs="+", type=Path)
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.json and len(args.models) != 1:
+        parser.error("--json requires one model")
     failures = 0
-    print(f"Python sentencepiece {spm.__version__} · special tokens off")
-    print("\n| Model | SHA-256 | Exact ID sequences | Mismatching cases |")
-    print("|---|---|---|---|")
+    if not args.json:
+        print(f"Python sentencepiece {spm.__version__} · special tokens off")
+        print("\n| Model | SHA-256 | Exact ID sequences | Mismatching cases |")
+        print("|---|---|---|---|")
     for path in args.models:
         data = path.read_bytes()
         reference = spm.SentencePieceProcessor(model_proto=data)
@@ -45,6 +49,12 @@ def main():
         actual = json.loads(result)
         missing = [name for name, a, b in zip(CASES, expected, actual, strict=True) if a != b]
         failures += len(missing)
+        if args.json:
+            print(json.dumps({
+                name: None if a == b else {"expected": a, "actual": b}
+                for name, a, b in zip(CASES, expected, actual, strict=True)
+            }))
+            continue
         print(f"| {path.name} | {hashlib.sha256(data).hexdigest()} | "
               f"{len(CASES)-len(missing)}/{len(CASES)} | {', '.join(missing) or '—'} |")
     if args.strict and failures:

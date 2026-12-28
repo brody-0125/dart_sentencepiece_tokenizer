@@ -12,10 +12,8 @@ import sentencepiece as spm
 OUTPUT = Path(__file__).resolve().parents[1] / "test/fixtures/native_unigram.json"
 VERSION = "0.2.3"
 OPTIONS = dict(enable_sampling=False, add_bos=False, add_eos=False)
-DIGESTS = {
-    "T5": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86",
-    "XLMR": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
-}
+MANIFEST = json.loads((OUTPUT.parent / "manifest.json").read_text(encoding="utf-8"))
+MODELS = {"T5": "native-t5", "XLMR": "native-xlm-r"}
 INPUTS = {
     "korean_emoji": "한글😀",
     "japanese": "日本語",
@@ -35,15 +33,19 @@ def main():
     if spm.__version__ != VERSION:
         raise SystemExit(f"Install sentencepiece=={VERSION}, found {spm.__version__}")
     cases = {key: {"input": text} for key, text in INPUTS.items()}
-    for model, digest in DIGESTS.items():
-        path = Path(os.environ[f"{model}_SPIECE_MODEL"])
+    digests = {}
+    for model, fixture in MODELS.items():
+        artifact = MANIFEST[fixture]["files"][0]
+        digest = digests[model] = artifact["sha256"]
+        cache = OUTPUT.parents[2] / ".dart_tool/fixtures" / digest
+        path = Path(os.getenv(artifact["env"], cache))
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise SystemExit(f"{model}: SHA-256 mismatch for {path}")
         processor = load_sentencepiece_model(str(path))
         for key, text in INPUTS.items():
             cases[key][model] = encode_ids(processor, text, **OPTIONS)
 
-    data = dict(sentencepiece=VERSION, options=OPTIONS, sha256=DIGESTS, cases=cases)
+    data = dict(sentencepiece=VERSION, options=OPTIONS, sha256=digests, cases=cases)
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     with TemporaryDirectory(dir=OUTPUT.parent) as tmp:
         staging = Path(tmp) / OUTPUT.name
