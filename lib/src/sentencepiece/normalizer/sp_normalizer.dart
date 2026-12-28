@@ -138,6 +138,10 @@ class SpNormalizer {
     return _normalizeNative(text, null);
   }
 
+  /// Backward-compatible Unigram entry point for [normalizeWithAlignment].
+  (String, List<(int, int)?>) normalizeUnigramWithAlignment(String text) =>
+      normalizeWithAlignment(text);
+
   /// Track source rune spans before escaping spaces.
   /// The synthetic prefix is anchored after any trimmed leading whitespace.
   (String, List<(int, int)?>) normalizeWithAlignment(String text) {

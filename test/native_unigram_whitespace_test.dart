@@ -74,6 +74,26 @@ void main() {
       }
     });
   }
+  test('legacy Unigram alignment API preserves text and rune spans', () {
+    for (final flags in cases.keys) {
+      final native = _model(flags);
+      for (final t in [
+        native,
+        TokenizerJsonLoader.fromJsonString(native.toJson()),
+      ]) {
+        final (String, List<(int, int)?>) Function(String) legacy =
+            t.normalizer.normalizeUnigramWithAlignment;
+        for (final input in ['', '  ', ' 中中▁▁', ' a  😀\tb ']) {
+          final (text, spans) = legacy(input);
+          final (expected, offsets) = t.normalizer.normalizeWithAlignment(
+            input,
+          );
+          expect(text, expected, reason: flags);
+          expect(spans, offsets, reason: flags);
+        }
+      }
+    }
+  });
   test('identity folds only U+0020 after the native Unigram charsmap', () {
     for (final flags in cases.keys) {
       final t = _model(flags);
