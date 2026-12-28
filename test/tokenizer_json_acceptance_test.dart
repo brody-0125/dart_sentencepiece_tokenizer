@@ -781,25 +781,28 @@ void main() {
     });
   });
 
-  test('matches the real MiniLM tokenizer.json golden IDs when provided', () {
-    final path = Platform.environment['MINILM_TOKENIZER_JSON'];
-    if (path == null || !File(path).existsSync()) {
-      markTestSkipped(
-        'Set MINILM_TOKENIZER_JSON to run the offline real-model parity check',
-      );
-      return;
-    }
+  test(
+    '[hf-minilm] file matches the real MiniLM tokenizer.json golden IDs when provided',
+    () {
+      final path = Platform.environment['MINILM_TOKENIZER_JSON'];
+      if (path == null) {
+        markTestSkipped(
+          'Set MINILM_TOKENIZER_JSON to run the offline real-model parity check',
+        );
+        return;
+      }
 
-    final tokenizer = HuggingFaceTokenizerLoader.fromJsonFileSync(path);
-    final single = tokenizer.encode('Hello world');
-    expect(single.ids, [0, 35378, 8999, 2]);
-    expect(single.offsets, [(0, 0), (0, 5), (6, 11), (0, 0)]);
-    final pair = tokenizer.encodePair('Hello world', 'Goodbye');
-    expect(pair.ids, [0, 35378, 8999, 2, 2, 18621, 1272, 13, 2]);
-    expect(pair.typeIds, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    final batch = tokenizer.encodeBatch(['Hello world', 'Hello world again']);
-    expect(batch[0].ids.toList(), [0, 35378, 8999, 2, 1]);
-    expect(batch[1].ids.toList(), [0, 35378, 8999, 13438, 2]);
-    expect(tokenizer.encode('Ｈｅｌｌｏ　ｗｏｒｌｄ').ids, [0, 35378, 8999, 2]);
-  });
+      final tokenizer = HuggingFaceTokenizerLoader.fromJsonFileSync(path);
+      final single = tokenizer.encode('Hello world');
+      expect(single.ids, [0, 35378, 8999, 2]);
+      expect(single.offsets, [(0, 0), (0, 5), (6, 11), (0, 0)]);
+      final pair = tokenizer.encodePair('Hello world', 'Goodbye');
+      expect(pair.ids, [0, 35378, 8999, 2, 2, 18621, 1272, 13, 2]);
+      expect(pair.typeIds, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      final batch = tokenizer.encodeBatch(['Hello world', 'Hello world again']);
+      expect(batch[0].ids.toList(), [0, 35378, 8999, 2, 1]);
+      expect(batch[1].ids.toList(), [0, 35378, 8999, 13438, 2]);
+      expect(tokenizer.encode('Ｈｅｌｌｏ　ｗｏｒｌｄ').ids, [0, 35378, 8999, 2]);
+    },
+  );
 }

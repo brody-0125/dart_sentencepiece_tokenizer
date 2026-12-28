@@ -27,7 +27,7 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
@@ -51,7 +51,7 @@ jobs:
           - stable
       fail-fast: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: ${{ matrix.sdk }}
@@ -64,15 +64,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: dart pub get
-      - run: python -m pip install sentencepiece==0.2.1 protobuf==7.37.1
+      - run: python -m pip install -r .github/requirements-parity.txt
       - name: Check native BPE and JSON snapshots against generated models
         run: python scripts/bpe_unknown_parity.py >> "$GITHUB_STEP_SUMMARY"
 
@@ -82,7 +82,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       valid: ${{ steps.plan.outputs.valid }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: "3.14.5"
@@ -107,21 +107,21 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.fixture-plan.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: "3.14.5"
       - run: dart pub get
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: .dart_tool/fixtures
           key: fixtures-v1-${{ matrix.key }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: matrix.parity
         with:
           python-version: "3.12"
       - if: matrix.parity
-        run: python -m pip install sentencepiece==0.2.1
+        run: python -m pip install -r .github/requirements-parity.txt
       - id: regression
         run: dart run tool/fixtures.dart run "${{ matrix.id }}"
       - if: always() && steps.regression.outcome == 'skipped'
