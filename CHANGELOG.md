@@ -5,10 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.4.4] - 2026-12-27
+## [1.4.4] - 2026-12-28
+
+### Added
+
+- Added a [Flutter asset quick start](doc/flutter-integration.md), a
+  [supported models guide](doc/supported-models.md) and a
+  [tokenizer comparison](doc/tokenizer-comparison.md) (#71).
+- Added [Python SentencePiece parity checks](doc/python-compatibility.md)
+  for EmbeddingGemma and T5 token IDs (#71). CI also checks 144 native BPE
+  configurations, including snapshots, worker results and decoding (#70).
 
 ### Fixed
 
+- Native BPE now respects dummy prefix and suffix settings, preserves
+  whitespace inside user-defined symbols during folding and maps normalized
+  pieces back to source offsets. Remove any leading space added to compensate
+  for a missing dummy prefix. See the
+  [BPE upgrade notes](README.md#native-bpe-whitespace-and-user-defined-symbols)
+  for examples (#70).
+- Native BPE now takes the unknown ID from the vocabulary's `UNKNOWN` entry
+  and excludes its label from merges. Without byte fallback, consecutive
+  unknown characters share one ID and one source span (#70).
 - Native Unigram now uses the model's unknown piece and combines adjacent
   unknown characters into one token when byte fallback is off. Normalization
   respects user-defined symbols and whitespace settings. Reserved labels
@@ -26,10 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- New JSON snapshots preserve native Unigram matching, Hugging Face added
-  token rules and Unigram decoder settings. Older snapshots retain their
+- New JSON snapshots preserve native BPE and Unigram matching, Hugging Face
+  added token rules and Unigram decoder settings. Older snapshots retain their
   previous behavior. To adopt the fixes, reload the original model, reapply
-  runtime token additions and save a new snapshot (#64).
+  runtime token additions and save a new snapshot (#64, #70).
 
 ## [1.4.3] - 2026-12-27
 

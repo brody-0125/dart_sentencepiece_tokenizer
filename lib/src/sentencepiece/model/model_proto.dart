@@ -98,6 +98,10 @@ class TrainerSpec {
   /// Native Unigram reserves UNKNOWN and CONTROL for output and lookup.
   /// HF and older snapshots allow these labels in ordinary input.
   final bool nativeUnigram;
+
+  /// Only protobuf BPE models and their new snapshots use native spacing.
+  final bool nativeBpe;
+  final bool treatWhitespaceAsSuffix;
   final HfUnigramDecoder? hfUnigramDecoder;
 
   const TrainerSpec({
@@ -115,6 +119,8 @@ class TrainerSpec {
     this.byteFallback = false,
     this.fuseUnk = false,
     this.nativeUnigram = false,
+    this.nativeBpe = false,
+    this.treatWhitespaceAsSuffix = false,
     this.hfUnigramDecoder,
   });
 

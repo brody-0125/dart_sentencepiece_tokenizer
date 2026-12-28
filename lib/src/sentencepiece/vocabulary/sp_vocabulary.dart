@@ -15,6 +15,7 @@ class SpVocabulary {
   final Int32List? _byteToId;
 
   final bool nativeUnigram;
+  final bool nativeBpe;
   final HfUnigramDecoder? hfUnigramDecoder;
   final int unkId;
   int bosId;
@@ -40,6 +41,7 @@ class SpVocabulary {
     required Trie? userDefined,
     Int32List? byteToId,
     required this.nativeUnigram,
+    required this.nativeBpe,
     required this.hfUnigramDecoder,
     required this.unkId,
     required this.bosId,
@@ -61,6 +63,7 @@ class SpVocabulary {
     final pieces = model.pieces;
     final spec = model.trainerSpec;
     final nativeUnigram = spec.isUnigram && spec.nativeUnigram;
+    final nativeBpe = spec.isBpe && spec.nativeBpe;
     final size = pieces.length;
 
     final pieceToId = <String, int>{};
@@ -90,7 +93,7 @@ class SpVocabulary {
 
       // Native models identify UNK by piece type. The trainer's unk_id
       // can be omitted even when ID 0 is an ordinary vocabulary piece.
-      if (nativeUnigram && piece.isUnknown) {
+      if ((nativeUnigram || nativeBpe) && piece.isUnknown) {
         unkId = i;
         unkPiece = text;
       }
@@ -125,6 +128,7 @@ class SpVocabulary {
       userDefined: userDefined,
       byteToId: byteToId,
       nativeUnigram: nativeUnigram,
+      nativeBpe: nativeBpe,
       hfUnigramDecoder: spec.hfUnigramDecoder,
       unkId: unkId,
       bosId: spec.bosId,
@@ -141,9 +145,11 @@ class SpVocabulary {
 
   Trie get trie => _trie;
 
-  /// Only native Unigram checks symbols at each charsmap input position.
   TrieMatch? Function(String, int)? get unigramPrefix =>
       nativeUnigram ? _userDefined?.findLongestPrefix : null;
+
+  TrieMatch? Function(String, int)? get bpePrefix =>
+      nativeBpe ? _userDefined?.findLongestPrefix : null;
 
   Iterable<TrieMatch> userDefinedMatches(String text) sync* {
     final trie = _userDefined;
@@ -160,8 +166,50 @@ class SpVocabulary {
     }
   }
 
+  bool get fuseBpeUnknowns => nativeBpe && !hasByteFallback;
+
+  /// A native UNKNOWN label names a fallback ID, not a literal BPE symbol.
+  /// Excluding it from merges keeps each unknown at one rune until fusion.
+  int? bpeSymbolId(String text) {
+    final id = _pieceToId[text];
+    return nativeBpe && id == unkId ? null : id;
+  }
+
+  List<int> tokenizeBpe(
+    String text,
+    List<int> Function(String) merge, {
+    void Function(int id, int start, int end)? emit,
+  }) {
+    assert(emit == null || fuseBpeUnknowns);
+    final ids = _mergeBpe(text, merge);
+    if (!fuseBpeUnknowns) return ids;
+
+    // A preserved CRLF or tab run can produce consecutive unknowns.
+    // Count each unknown as one input rune, even when the input starts
+    // with the literal spelling of the unknown label.
+    var write = 0;
+    var cursor = 0;
+    for (var i = 0; i < ids.length;) {
+      final start = i;
+      final id = ids[i++];
+      if (id == unkId) {
+        while (i < ids.length && ids[i] == unkId) {
+          i++;
+        }
+      }
+      ids[write++] = id;
+      if (emit != null) {
+        final width = id == unkId ? i - start : idToPiece(id).runes.length;
+        emit(id, cursor, cursor + width);
+        cursor += width;
+      }
+    }
+    ids.length = write;
+    return ids;
+  }
+
   /// Frozen pieces are never candidates for a merge in either direction.
-  List<int> tokenizeBpe(String text, List<int> Function(String) merge) {
+  List<int> _mergeBpe(String text, List<int> Function(String) merge) {
     if (_userDefined == null) return merge(text);
     final ids = <int>[];
     var start = 0;
