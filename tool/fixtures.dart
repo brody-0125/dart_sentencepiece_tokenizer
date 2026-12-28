@@ -7,14 +7,27 @@ import 'fixtures/report.dart';
 Future<void> main(List<String> args) async {
   if (args.length != 2 ||
       !['fetch', 'run', 'matrix'].contains(args.first) ||
-      (args.last != 'all' && !fixtures.containsKey(args.last))) {
+      (args.last != 'all' && !fixtures.ids.contains(args.last))) {
     stderr.writeln(
-      'Usage: dart run tool/fixtures.dart fetch|run|matrix all|${fixtures.keys.join('|')}',
+      'Usage: dart run tool/fixtures.dart fetch|run|matrix all|${fixtures.ids.join('|')}',
     );
     exitCode = 64;
     return;
   }
-  final models = args.last == 'all' ? fixtures.values : [fixtures[args.last]!];
+  final (:models, :errors) = fixtures.select(args.last);
+  if (errors.isNotEmpty) {
+    exitCode = 1;
+    final message = errors.map((error) => '    manifest — $error').join('\n');
+    stderr.writeln(message);
+    final summary = Platform.environment['GITHUB_STEP_SUMMARY'];
+    if (summary != null) {
+      File(summary).writeAsStringSync(
+        '### Fixture configuration failed\n\n$message\n\n',
+        mode: FileMode.append,
+      );
+    }
+    if (models.isEmpty) return;
+  }
   if (args.first == 'matrix') {
     print(
       jsonEncode({

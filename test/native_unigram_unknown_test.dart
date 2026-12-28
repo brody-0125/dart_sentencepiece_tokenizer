@@ -514,7 +514,7 @@ void main() {
     () {
       late SentencePieceTokenizer t;
       setUpAll(() {
-        final file = fixtures['native-t5']!.files.single;
+        final file = fixtures['native-t5'].files.single;
         t = SentencePieceTokenizer.fromBytes(file.read(File(path!)));
       });
       for (final (i, (text, ids, offsets)) in [

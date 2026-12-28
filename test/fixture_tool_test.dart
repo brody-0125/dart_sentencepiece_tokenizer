@@ -85,29 +85,62 @@ void main() {
     );
   });
 
-  test('manifest pins each model and all external dependencies', () {
+  Map<String, dynamic> entries() =>
+      jsonDecode(File('test/fixtures/manifest.json').readAsStringSync());
+
+  test('invalid pin is isolated from single selection and valid siblings', () {
+    final data = entries();
+    data['hf-t5']['files'][0]['sha256'] = 'bad';
+    final manifest = FixtureManifest(data);
+    final single = manifest.select('native-xlm-r');
+    expect(single.errors, isEmpty);
+    expect(single.models.single.id, 'native-xlm-r');
+    expect(manifest['native-xlm-r'].id, 'native-xlm-r');
+    final full = manifest.select('all');
+    expect(full.errors.single, contains('Invalid fixture hf-t5'));
     expect(
-      fixtures.keys,
-      containsAll([
-        'hf-xlm-r',
-        'hf-e5',
-        'hf-minilm',
-        'hf-t5',
-        'hf-siglip2',
-        'hf-gemma',
-        'hf-llama',
-        'native-t5',
-        'native-xlm-r',
-        'native-embeddinggemma',
-      ]),
+      full.models.map((m) => m.id),
+      unorderedEquals(data.keys.where((id) => id != 'hf-t5')),
     );
+    expect(manifest.select('hf-t5').models, isEmpty);
+  });
+
+  test(
+    'full selection detects missing required fixtures and malformed rows',
+    () {
+      final data = entries()..remove('hf-t5');
+      data['hf-e5'] = null;
+      data['hf-minilm']['files'] = [null];
+      final manifest = FixtureManifest(data);
+      final plan = manifest.select('all');
+      expect(
+        plan.errors,
+        unorderedEquals([
+          contains('Missing required fixture: hf-t5'),
+          contains('Invalid fixture hf-e5'),
+          contains('Invalid fixture hf-minilm'),
+        ]),
+      );
+      expect(plan.models.map((m) => m.id), contains('native-embeddinggemma'));
+      expect(
+        manifest.select('hf-t5').errors.single,
+        contains('Missing required fixture'),
+      );
+      expect(manifest.select('native-xlm-r').errors, isEmpty);
+    },
+  );
+
+  test('manifest pins each model and all external dependencies', () {
+    final plan = fixtures.select('all');
+    expect(plan.errors, isEmpty);
+    expect(plan.models.map((m) => m.id), containsAll(requiredFixtureIds));
     for (final id in ['native-t5', 'native-embeddinggemma']) {
-      expect(fixtures[id]!.parity, isTrue, reason: id);
-      expect(fixtures[id]!.checks, contains('routes'), reason: id);
+      expect(fixtures[id].parity, isTrue, reason: id);
+      expect(fixtures[id].checks, contains('routes'), reason: id);
     }
-    expect(fixtures['native-embeddinggemma']!.checks, contains('vocabulary'));
-    expect(fixtures['native-embeddinggemma']!.files, hasLength(2));
-    for (final model in fixtures.values) {
+    expect(fixtures['native-embeddinggemma'].checks, contains('vocabulary'));
+    expect(fixtures['native-embeddinggemma'].files, hasLength(2));
+    for (final model in plan.models) {
       for (final suite in model.suites) {
         expect(File('test/${suite}_test.dart').existsSync(), isTrue);
       }
@@ -118,7 +151,7 @@ void main() {
   });
 
   test('skipped, missing and mismatched required checks fail separately', () {
-    final report = Report(fixtures['hf-xlm-r']!);
+    final report = Report(fixtures['hf-xlm-r']);
     final events = [
       for (var i = 0; i < 2; i++) ...[
         {
@@ -154,14 +187,14 @@ void main() {
   });
 
   test('a missing Python report cannot pass as an empty suite', () {
-    final report = Report(fixtures['native-t5']!);
+    final report = Report(fixtures['native-t5']);
     report.pythonResults(ProcessResult(0, 0, '{}', ''));
     expect(report.summary(), contains('python/empty'));
     expect(report.errors, contains('missing'));
   });
 
   test('replacement checks cannot hide missing IDs at the same total', () {
-    final report = Report(fixtures['native-embeddinggemma']!);
+    final report = Report(fixtures['native-embeddinggemma']);
     final events = [
       for (var i = 0; i < 503; i++) ...[
         {
@@ -197,7 +230,7 @@ void main() {
   });
 
   test('a truncated stream fails even after the last required case', () {
-    final fixture = fixtures['hf-llama']!;
+    final fixture = fixtures['hf-llama'];
     final report = Report(fixture);
     final events = [
       for (final (index, key) in fixture.checks.indexed) ...[
@@ -221,7 +254,7 @@ void main() {
   });
 
   test('Python ID differences include the case and both sequences', () {
-    final report = Report(fixtures['native-t5']!);
+    final report = Report(fixtures['native-t5']);
     report.pythonResults(
       ProcessResult(0, 1, '{"ascii":{"expected":[1,2],"actual":[2,1]}}', ''),
     );

@@ -237,7 +237,7 @@ void main() {
     late BpeAlgorithmOptimized fast;
     late Map fixture;
     setUpAll(() {
-      final files = fixtures['native-embeddinggemma']!.files;
+      final files = fixtures['native-embeddinggemma'].files;
       m = SentencePieceTokenizer.fromBytes(files.first.read(File(model)));
       fast = BpeAlgorithmOptimized(vocab: m.vocab, byteFallback: true);
       fixture = jsonDecode(utf8.decode(files.last.read(File(corpus))));

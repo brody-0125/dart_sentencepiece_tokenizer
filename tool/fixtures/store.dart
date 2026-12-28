@@ -8,9 +8,57 @@ bool selected(String id) =>
     Platform.environment['FIXTURE_ID'] == null ||
     Platform.environment['FIXTURE_ID'] == id;
 
-final Map<String, Fixture> fixtures =
-    (jsonDecode(File('test/fixtures/manifest.json').readAsStringSync()) as Map)
-        .map((id, entry) => MapEntry(id as String, Fixture(id, entry)));
+// Independent of the manifest so removing a row cannot silently reduce coverage.
+const requiredFixtureIds = {
+  'hf-xlm-r',
+  'hf-e5',
+  'hf-minilm',
+  'hf-t5',
+  'hf-siglip2',
+  'hf-gemma',
+  'hf-llama',
+  'native-t5',
+  'native-xlm-r',
+  'native-embeddinggemma',
+};
+
+final fixtures = FixtureManifest(
+  jsonDecode(File('test/fixtures/manifest.json').readAsStringSync()),
+);
+
+class FixtureManifest {
+  FixtureManifest(this._entries);
+  final Map<String, dynamic> _entries;
+
+  Set<String> get ids => {..._entries.keys, ...requiredFixtureIds};
+
+  // Both the CLI and individual test suites must resolve only requested rows.
+  Fixture operator [](String id) {
+    if (!_entries.containsKey(id)) {
+      throw FormatException('Missing required fixture: $id');
+    }
+    try {
+      return Fixture(id, _entries[id]);
+    } on TypeError catch (error) {
+      throw FormatException('Invalid fixture $id: $error');
+    } on FormatException catch (error) {
+      throw FormatException('Invalid fixture $id: ${error.message}');
+    }
+  }
+
+  ({List<Fixture> models, List<String> errors}) select(String selection) {
+    final models = <Fixture>[];
+    final errors = <String>[];
+    for (final id in selection == 'all' ? ids : {selection}) {
+      try {
+        models.add(this[id]);
+      } on FormatException catch (error) {
+        errors.add(error.message);
+      }
+    }
+    return (models: models, errors: errors);
+  }
+}
 
 class Fixture {
   Fixture(this.id, Map<String, dynamic> entry)
@@ -25,9 +73,11 @@ class Fixture {
       },
       parity = entry['parity'] ?? false,
       files = [
-        for (final f in entry['files'])
+        for (final f in List<Map<String, dynamic>>.from(entry['files']))
           Artifact(
-            Uri.parse('${entry['source']}/${entry['revision']}/${f['path']}'),
+            Uri.parse(
+              '${entry['source']}/${entry['revision']}/${f['path'] as String}',
+            ),
             f['sha256'],
             f['env'],
           ),
@@ -45,7 +95,9 @@ class Fixture {
               f.url.scheme != 'https' ||
               !RegExp(r'^[a-f0-9]{64}$').hasMatch(f.digest),
         )) {
-      throw FormatException('Invalid fixture $id');
+      throw const FormatException(
+        'check revision, files, SHA-256, suites and case IDs',
+      );
     }
   }
 

@@ -80,6 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      valid: ${{ steps.plan.outputs.valid }}
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
@@ -90,7 +91,11 @@ jobs:
         env:
           MODEL: ${{ inputs.model || 'all' }}
         run: |
-          matrix=$(dart run tool/fixtures.dart matrix "$MODEL")
+          # Run valid siblings even when a required entry is missing or malformed.
+          valid=true
+          matrix=$(dart run tool/fixtures.dart matrix "$MODEL") || valid=false
+          test -n "$matrix"
+          echo "valid=$valid" >> "$GITHUB_OUTPUT"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   fixture:
@@ -131,4 +136,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.fixture-plan.result }}" = success && test "${{ needs.fixture.result }}" = success
+      - run: |
+          test "${{ needs.fixture-plan.result }}" = success
+          test "${{ needs.fixture-plan.outputs.valid }}" = true
+          test "${{ needs.fixture.result }}" = success

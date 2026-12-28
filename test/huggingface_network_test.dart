@@ -524,7 +524,7 @@ final _fixtures = <_HfFixture>[
 ];
 
 Future<SentencePieceTokenizer> _loadFixture(_HfFixture fixture) async {
-  final file = fixtures[fixture.id]!.files.single;
+  final file = fixtures[fixture.id].files.single;
   final path = await file.obtain();
   return TokenizerJsonLoader.fromJsonString(utf8.decode(file.read(path)));
 }

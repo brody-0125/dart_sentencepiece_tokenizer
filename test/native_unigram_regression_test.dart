@@ -53,7 +53,7 @@ void main() {
   for (final model in ['T5', 'XLMR']) {
     final id = model == 'T5' ? 'native-t5' : 'native-xlm-r';
     if (!selected(id)) continue;
-    final artifact = fixtures[id]!.files.single;
+    final artifact = fixtures[id].files.single;
     test('[$id] metadata', () {
       validate(model);
       expect(golden['sha256'][model], artifact.digest);

@@ -739,7 +739,11 @@ without changing the file. Unset it to use the cache again.
 
 In Actions, choose **CI → Run workflow** and enter one ID or `all`.
 PRs, pushes to main and develop, and Monday runs at 04:17 UTC cover the
-full manifest. Each model reports its revision, counts and failing case
+full manifest. A single-model run validates only the selected entry.
+For full runs, the planner checks the manifest against `requiredFixtureIds`
+in `tool/fixtures/store.dart`. If an entry is missing or malformed, the
+remaining valid models still run and the required CI check fails.
+Each model reports its revision, counts and failing case
 names. Missing or skipped checks fail the job. A download or integrity
 error means the input was unavailable. For a mismatch, compare the
 expected and actual values in the summary and inspect the full job log.
@@ -759,7 +763,8 @@ decoding, padding, truncation, paired inputs and workers.
    each test name and skip without local input. List file stems in `suites`
    and required IDs in `checks`. For numbered cases use `indexed`, e.g.
    `{"single": 2}` requires `single/0` and `single/1`. Set `parity` for the live Python checks on the
-   first file. CI discovers the model from the manifest.
+   first file. CI discovers new models from the manifest. Add the ID to
+   `requiredFixtureIds` to enforce its continued presence in every full run.
 3. When changing a revision, recheck every digest. A changed digest
    selects a new cache entry. Run `fetch` and `run` for the ID and review
    reference changes before committing. Keep model binaries out of Git.

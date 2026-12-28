@@ -77,7 +77,7 @@ void main() {
   test(
     '[native-embeddinggemma] vocabulary matches SentencePiece in both directions',
     () {
-      final bytes = fixtures['native-embeddinggemma']!.files.first.read(
+      final bytes = fixtures['native-embeddinggemma'].files.first.read(
         File(path!),
       );
       final t = SentencePieceTokenizer.fromBytes(bytes);
