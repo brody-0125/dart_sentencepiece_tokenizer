@@ -92,7 +92,9 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
       'byte_fallback': vocab.hasByteFallback,
       'fuse_unk': fuseUnknownTokens,
       if (vocab.nativeUnigram) 'native_unigram': true,
-      if (vocab.nativeBpe) 'native_bpe': true,
+      // Legacy BPE snapshots lack provenance and ignored fuse_unk.
+      if (vocab.nativeBpe || vocab.fuseBpeUnknowns)
+        'native_bpe': vocab.nativeBpe,
       if (normalizer.treatWhitespaceAsSuffix)
         'treat_whitespace_as_suffix': true,
       if (vocab.hfUnigramDecoder case final decoder?)
@@ -408,7 +410,9 @@ class TokenizerJsonLoader {
         nativeBpe: nativeBpe,
         treatWhitespaceAsSuffix: suffix,
         hfUnigramDecoder: decoder,
-        fuseUnk: data['fuse_unk'] as bool? ?? false,
+        fuseUnk:
+            (modelType != ModelType.bpe || data['native_bpe'] != null) &&
+            (data['fuse_unk'] as bool? ?? false),
       ),
       normalizerSpec: NormalizerSpec(
         name: normalizerName,
