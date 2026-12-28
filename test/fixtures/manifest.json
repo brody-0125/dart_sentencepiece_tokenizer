@@ -1,0 +1,234 @@
+{
+  "hf-xlm-r": {
+    "source": "https://huggingface.co/FacebookAI/xlm-roberta-base/resolve",
+    "revision": "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089",
+    "files": [
+      {
+        "path": "tokenizer.json",
+        "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c",
+        "env": "HF_XLM_R_TOKENIZER_JSON"
+      }
+    ],
+    "suites": [
+      "huggingface_network"
+    ],
+    "checks": [
+      "load"
+    ],
+    "indexed": {
+      "single": 7,
+      "pair": 1
+    }
+  },
+  "hf-e5": {
+    "source": "https://huggingface.co/intfloat/multilingual-e5-small/resolve",
+    "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "files": [
+      {
+        "path": "tokenizer.json",
+        "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+        "env": "HF_E5_TOKENIZER_JSON"
+      }
+    ],
+    "suites": [
+      "huggingface_network"
+    ],
+    "checks": [
+      "load"
+    ],
+    "indexed": {
+      "single": 3
+    }
+  },
+  "hf-minilm": {
+    "source": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve",
+    "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+    "files": [
+      {
+        "path": "tokenizer.json",
+        "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8",
+        "env": "MINILM_TOKENIZER_JSON"
+      }
+    ],
+    "suites": [
+      "huggingface_network"
+    ],
+    "checks": [
+      "load"
+    ],
+    "indexed": {
+      "single": 1,
+      "batch": 2
+    }
+  },
+  "hf-t5": {
+    "source": "https://huggingface.co/google-t5/t5-base/resolve",
+    "revision": "a9723ea7f1b39c1eae772870f3b547bf6ef7e6c1",
+    "files": [
+      {
+        "path": "tokenizer.json",
+        "sha256": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066",
+        "env": "HF_T5_TOKENIZER_JSON"
+      }
+    ],
+    "suites": [
+      "huggingface_network"
+    ],
+    "checks": [
+      "load"
+    ],
+    "indexed": {
+      "single": 5
+    }
+  },
+  "hf-siglip2": {
+    "source": "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve",
+    "revision": "ba1f3b0843f24bc5417d38e19c37b287d719b2f4",
+    "files": [
+      {
+        "path": "tokenizer.json",
+        "sha256": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+        "env": "HF_SIGLIP2_TOKENIZER_JSON"
+      }
+    ],
+    "suites": [
+      "huggingface_network"
+    ],
+    "checks": [
+      "load"
+    ],
+    "indexed": {
+      "single": 6
+    }
+  },
+  "hf-gemma": {
+    "source": "https://huggingface.co/pcuenq/gemma-tokenizer/resolve",
+    "revision": "2d1305b81cafe73519bfa0319d00eb8b79f412a6",
+    "files": [
+      {
+        "path": "tokenizer.json",
+        "sha256": "3f289bc05132635a8bc7aca7aa21255efd5e18f3710f43e3cdb96bcd41be4922",
+        "env": "HF_GEMMA_TOKENIZER_JSON"
+      }
+    ],
+    "suites": [
+      "huggingface_network"
+    ],
+    "checks": [
+      "load"
+    ],
+    "indexed": {
+      "single": 5
+    }
+  },
+  "hf-llama": {
+    "source": "https://huggingface.co/hf-internal-testing/llama-tokenizer/resolve",
+    "revision": "d02ad6cb9dd2c2296a6332199fa2fdca5938fef0",
+    "files": [
+      {
+        "path": "tokenizer.json",
+        "sha256": "8eea70c4866c4f1320ba096fc986ac82038a8374dbe135212ba7628835b4a6f1",
+        "env": "HF_LLAMA_TOKENIZER_JSON"
+      }
+    ],
+    "suites": [
+      "huggingface_network"
+    ],
+    "checks": [
+      "load"
+    ],
+    "indexed": {
+      "single": 1
+    }
+  },
+  "native-t5": {
+    "source": "https://raw.githubusercontent.com/Aaalice233/Aaalice_NAI_Launcher",
+    "revision": "599f78642c42e3b16e33c5d84988efd459d4e25d",
+    "files": [
+      {
+        "path": "assets/data/tokenizers/t5_spiece.model",
+        "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86",
+        "env": "T5_SPIECE_MODEL"
+      }
+    ],
+    "parity": true,
+    "suites": [
+      "native_unigram_unknown",
+      "native_unigram_regression"
+    ],
+    "checks": [
+      "metadata",
+      "golden/korean_emoji",
+      "golden/japanese",
+      "golden/chinese",
+      "golden/chinese_spans",
+      "golden/greek_query",
+      "golden/english",
+      "golden/english_punctuation",
+      "golden/empty",
+      "golden/spaces",
+      "golden/hangul_nfc",
+      "golden/hangul_nfd",
+      "routes"
+    ],
+    "indexed": {
+      "offsets": 15
+    }
+  },
+  "native-xlm-r": {
+    "source": "https://huggingface.co/FacebookAI/xlm-roberta-base/resolve",
+    "revision": "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089",
+    "files": [
+      {
+        "path": "sentencepiece.bpe.model",
+        "sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
+        "env": "XLMR_SPIECE_MODEL"
+      }
+    ],
+    "suites": [
+      "native_unigram_regression"
+    ],
+    "checks": [
+      "metadata",
+      "golden/korean_emoji",
+      "golden/japanese",
+      "golden/chinese",
+      "golden/chinese_spans",
+      "golden/greek_query",
+      "golden/english",
+      "golden/english_punctuation",
+      "golden/empty",
+      "golden/spaces",
+      "golden/hangul_nfc",
+      "golden/hangul_nfd"
+    ]
+  },
+  "native-embeddinggemma": {
+    "source": "https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai",
+    "revision": "1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf",
+    "files": [
+      {
+        "path": "packages/flutter_edge_ai/example/assets/models/sentencepiece.model",
+        "sha256": "d6daa52d93d7aad10e8388bd526c4e501d914b47177398d1d9621f1fe48438c7",
+        "env": "EMBEDDINGGEMMA_MODEL"
+      },
+      {
+        "path": "packages/flutter_edge_ai_embeddings/test/fixtures/eg1_sentencepiece_reference.json",
+        "sha256": "fa860bbda12945e5360c4ca050a18ecca382ceda70b0da136055148783fda99c",
+        "env": "EMBEDDINGGEMMA_CORPUS"
+      }
+    ],
+    "parity": true,
+    "suites": [
+      "protobuf_string",
+      "user_defined_bpe"
+    ],
+    "checks": [
+      "vocabulary",
+      "routes"
+    ],
+    "indexed": {
+      "corpus": 501
+    }
+  }
+}

@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 import 'package:test/test.dart';
+
+import '../tool/fixtures/store.dart';
 
 const _required = {
   'korean_emoji': '한글😀',
@@ -25,7 +26,7 @@ void main() {
   final golden = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
   final cases = golden['cases'] as Map<String, dynamic>;
 
-  test('native Unigram reference metadata and required inputs', () {
+  void validate(String model) {
     expect(golden['sentencepiece'], '0.2.3');
     expect(golden['options'], {
       'enable_sampling': false,
@@ -38,39 +39,39 @@ void main() {
       expect(cases, contains(id), reason: 'Missing required case: $id');
       expect(cases[id]['input'], entry.value, reason: 'Changed input: $id');
     }
-    for (final model in ['T5', 'XLMR']) {
-      for (final entry in cases.entries) {
-        expect(
-          entry.value[model],
-          allOf(isA<List>(), everyElement(isA<int>())),
-          reason: 'Invalid IDs: $model ${entry.key}',
-        );
-      }
+    for (final entry in cases.entries) {
+      expect(
+        entry.value[model],
+        allOf(isA<List>(), everyElement(isA<int>())),
+        reason: 'Invalid IDs: $model ${entry.key}',
+      );
     }
-  });
+  }
 
   final env = Platform.environment;
   final required = env['RUN_NATIVE_UNIGRAM_TESTS'] == '1';
   for (final model in ['T5', 'XLMR']) {
-    final variable = '${model}_SPIECE_MODEL';
+    final id = model == 'T5' ? 'native-t5' : 'native-xlm-r';
+    if (!selected(id)) continue;
+    final artifact = fixtures[id]!.files.single;
+    test('[$id] metadata', () {
+      validate(model);
+      expect(golden['sha256'][model], artifact.digest);
+    });
+    final variable = artifact.env;
     final path = env[variable];
-    group('native Unigram $model', () {
+    group('[$id]', () {
       late SentencePieceTokenizer tokenizer;
       setUpAll(() {
         if (path == null || path.isEmpty) fail('Missing model path: $variable');
         final modelFile = File(path);
         if (!modelFile.existsSync()) fail('Missing $model fixture: $path');
-        final bytes = modelFile.readAsBytesSync();
-        expect(
-          sha256.convert(bytes).toString(),
-          golden['sha256'][model],
-          reason: '$model SHA-256 mismatch: $path',
-        );
+        final bytes = artifact.read(modelFile);
         tokenizer = SentencePieceTokenizer.fromBytes(bytes);
         expect(tokenizer.modelType, ModelType.unigram);
       });
       for (final entry in cases.entries) {
-        test(entry.key, () {
+        test('golden/${entry.key}', () {
           final input = entry.value['input'] as String;
           final actual = tokenizer.encode(input, addSpecialTokens: false).ids;
           expect(

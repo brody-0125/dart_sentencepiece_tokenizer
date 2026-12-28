@@ -25,7 +25,7 @@ A lightweight, pure Dart implementation of SentencePiece tokenizer. Load Sentenc
 - **HuggingFace Compatible** - JSON serialization, dynamic token addition, tokenize() API
 - **HuggingFace tokenizer.json** - Load SentencePiece BPE/Unigram tokenizers, including Precompiled normalizers, Metaspace pipelines, and Gemma-compatible `Split` metadata
 - **CI/CD** - GitHub Actions with format check, lint, multi-version testing, and pinned Hugging Face fixture coverage
-- **Well Tested** - 421 tests by default, plus an optional MiniLM check and 38 Hugging Face network fixture cases
+- **Well Tested** - Offline unit tests and pinned Hugging Face and native SentencePiece regressions
 
 ## Compatibility matrix
 
@@ -687,33 +687,12 @@ has the same SHA-256 as [Google T5 Small](https://huggingface.co/google-t5/t5-sm
 (Apache-2.0). [FacebookAI XLM-R Base](https://huggingface.co/FacebookAI/xlm-roberta-base/tree/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089)
 lists MIT. The test checks both SHA-256 digests before loading the models.
 
-To download the pinned files outside the repository and run both checks:
-
-```bash
-models=$(mktemp -d)
-export T5_SPIECE_MODEL="$models/t5_spiece.model"
-export XLMR_SPIECE_MODEL="$models/sentencepiece.bpe.model"
-curl -fsSL https://raw.githubusercontent.com/Aaalice233/Aaalice_NAI_Launcher/599f78642c42e3b16e33c5d84988efd459d4e25d/assets/data/tokenizers/t5_spiece.model -o "$T5_SPIECE_MODEL"
-curl -fsSL https://huggingface.co/FacebookAI/xlm-roberta-base/resolve/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089/sentencepiece.bpe.model -o "$XLMR_SPIECE_MODEL"
-RUN_NATIVE_UNIGRAM_TESTS=1 dart test test/native_unigram_regression_test.dart
-```
-
-For offline runs, set either model path to an existing file and omit
-`RUN_NATIVE_UNIGRAM_TESTS`. With neither path set, `dart test` validates
-the reference data and skips model loading. CI sets the flag to require
-both files. This comparison needs no Python installation.
-
-To explicitly regenerate the reference, set both paths above and run
-these commands in a separate Python virtual environment:
-
-```bash
-python -m pip install sentencepiece==0.2.3
-python scripts/generate_native_unigram.py
-git diff -- test/fixtures/native_unigram.json
-```
-
-Review the raw inputs and every changed ID before committing. Keep the
-required inputs in the Dart test in sync with intentional corpus changes.
+Run `dart run tool/fixtures.dart fetch native-t5` and repeat with
+`native-xlm-r` to populate the cache. To run the Dart checks directly,
+set either model path or set both paths and `RUN_NATIVE_UNIGRAM_TESTS=1`
+to require both files, then run `dart test test/native_unigram_regression_test.dart`.
+With neither path set, the default suite validates the reference metadata
+and required inputs offline.
 
 ### Native BPE and model integration tests
 
@@ -730,19 +709,75 @@ python -m pip install sentencepiece==0.2.1 protobuf==7.37.1
 python scripts/bpe_unknown_parity.py
 ```
 
-The network job also checks fixed-ID decoding, padding, truncation, paired
-inputs and worker results with pinned EmbeddingGemma and T5 models.
+### External model regressions
 
-To run the EmbeddingGemma BPE regression, set `EMBEDDINGGEMMA_MODEL` to
-the [model](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai/example/assets/models/sentencepiece.model)
-and `EMBEDDINGGEMMA_CORPUS` to the [reference JSON](https://raw.githubusercontent.com/DenisovAV/flutter_edge_ai/1eb0bc9320a75a3aad0a362fe181d91bc5ca1acf/packages/flutter_edge_ai_embeddings/test/fixtures/eg1_sentencepiece_reference.json).
-Use the original file bytes. The network CI job checks both SHA-256 digests,
-the full 262,144-piece vocabulary and all 501 reference rows. To repeat
-the checks after setting both paths, run
+After `dart pub get`, plain `dart test` needs no model downloads. To reproduce
+a CI failure, check out the failing commit and use the fixture ID from the
+job summary. The [manifest](test/fixtures/manifest.json) lists seven Hugging
+Face JSON pipelines and three native models. For example, `hf-t5` uses
+tokenizer.json and `native-t5` uses the original SentencePiece binary.
 
 ```bash
-dart test -j 1 test/protobuf_string_test.dart test/user_defined_bpe_test.dart
+dart run tool/fixtures.dart fetch native-xlm-r
+dart run tool/fixtures.dart run native-xlm-r
+
+# Only native-t5 and native-embeddinggemma need live Python comparisons.
+# Use Python 3.12 in a virtual environment with python on PATH.
+python -m pip install sentencepiece==0.2.1
+dart run tool/fixtures.dart run native-t5
+dart run tool/fixtures.dart run all
 ```
+
+Both commands accept one ID or `all`. The runner fetches missing files
+automatically. Each file gets up to three attempts of 90 seconds each.
+Only SHA-256 verified bytes enter `.dart_tool/fixtures/`. The runner
+rechecks cached files, discards corrupt copies and retries the download.
+To use existing files, set the manifest's `env` paths, including
+`MINILM_TOKENIZER_JSON`, `T5_SPIECE_MODEL`, `XLMR_SPIECE_MODEL`,
+`EMBEDDINGGEMMA_MODEL` and `EMBEDDINGGEMMA_CORPUS`. An invalid override fails
+without changing the file. Unset it to use the cache again.
+
+In Actions, choose **CI → Run workflow** and enter one ID or `all`.
+PRs, pushes to main and develop, and Monday runs at 04:17 UTC cover the
+full manifest. Each model reports its revision, counts and failing case
+names. Missing or skipped checks fail the job. A download or integrity
+error means the input was unavailable. For a mismatch, compare the
+expected and actual values in the summary and inspect the full job log.
+EmbeddingGemma checks the 262,144-piece vocabulary and each of the 501
+reference rows individually. Both EmbeddingGemma and T5 also exercise
+decoding, padding, truncation, paired inputs and workers.
+
+#### Adding a fixture or updating a pin
+
+1. Verify public access and usage terms. Record a stable ID, source URL,
+   immutable commit, and each artifact's relative path, SHA-256 and unique
+   environment variable in the manifest. The URL is
+   `source/revision/path`. Use the original bytes and check their digest
+   independently with `sha256sum` or `Get-FileHash`.
+2. Keep assertions in `test/<suite>_test.dart`. Prefix each required test
+   or group with `[fixture-id]`, put a unique case ID first in
+   each test name and skip without local input. List file stems in `suites`
+   and required IDs in `checks`. For numbered cases use `indexed`, e.g.
+   `{"single": 2}` requires `single/0` and `single/1`. Set `parity` for the live Python checks on the
+   first file. CI discovers the model from the manifest.
+3. When changing a revision, recheck every digest. A changed digest
+   selects a new cache entry. Run `fetch` and `run` for the ID and review
+   reference changes before committing. Keep model binaries out of Git.
+
+Native T5 and XLM-R use [committed ID arrays](test/fixtures/native_unigram.json)
+with sampling, BOS and EOS disabled. To regenerate them explicitly, use
+a separate Python environment and review the diff. CI never regenerates
+these expectations.
+
+```bash
+dart run tool/fixtures.dart fetch native-t5
+dart run tool/fixtures.dart fetch native-xlm-r
+python -m pip install sentencepiece==0.2.3
+python scripts/generate_native_unigram.py
+git diff -- test/fixtures/native_unigram.json
+```
+
+### Other local checks
 
 ```bash
 # Run the default tests

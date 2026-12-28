@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/algorithm/bpe_algorithm_optimized.dart';
 import 'package:dart_sentencepiece_tokenizer/src/sentencepiece/model/model_proto.dart';
 import 'package:test/test.dart';
 
+import '../tool/fixtures/store.dart';
 import 'pinned_model_checks.dart';
 import 'precompiled_charsmap_builder.dart';
 
@@ -223,24 +223,29 @@ void main() {
   });
   final model = Platform.environment['EMBEDDINGGEMMA_MODEL'];
   final corpus = Platform.environment['EMBEDDINGGEMMA_CORPUS'];
-  test(
-    'EmbeddingGemma: exact reference IDs for both BPE paths',
-    () async {
-      final bytes = File(model!).readAsBytesSync();
-      final data = File(corpus!).readAsBytesSync();
-      expect(
-        sha256.convert(bytes).toString(),
-        'd6daa52d93d7aad10e8388bd526c4e501d914b47177398d1d9621f1fe48438c7',
-      );
-      expect(
-        sha256.convert(data).toString(),
-        'fa860bbda12945e5360c4ca050a18ecca382ceda70b0da136055148783fda99c',
-      );
-      final m = SentencePieceTokenizer.fromBytes(bytes);
-      final fast = BpeAlgorithmOptimized(vocab: m.vocab, byteFallback: true);
-      final fixture = jsonDecode(utf8.decode(data));
+  if (model == null || corpus == null) {
+    test(
+      '[native-embeddinggemma] corpus',
+      () {},
+      skip:
+          'Set EMBEDDINGGEMMA_MODEL and EMBEDDINGGEMMA_CORPUS to the pinned files',
+    );
+    return;
+  }
+  group('[native-embeddinggemma]', () {
+    late SentencePieceTokenizer m;
+    late BpeAlgorithmOptimized fast;
+    late Map fixture;
+    setUpAll(() {
+      final files = fixtures['native-embeddinggemma']!.files;
+      m = SentencePieceTokenizer.fromBytes(files.first.read(File(model)));
+      fast = BpeAlgorithmOptimized(vocab: m.vocab, byteFallback: true);
+      fixture = jsonDecode(utf8.decode(files.last.read(File(corpus))));
       expect(fixture['rows'], hasLength(501));
-      for (final row in fixture['rows']) {
+    });
+    for (var i = 0; i < 501; i++) {
+      test('corpus/$i', () {
+        final row = fixture['rows'][i];
         final String text = fixture['prefixes'][row['prefix']] + row['text'];
         final expected = row['ids'] as List;
         expect(
@@ -253,17 +258,15 @@ void main() {
           expected,
           reason: row['name'],
         );
-      }
+      });
+    }
+    test('routes', () async {
       await checkPinnedModelRoutes(
         m,
         fixedIds: [23391, 138, 12392],
         decoded: 'hello  world',
         withSpecials: 'hello  world',
       );
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-    skip: model == null || corpus == null
-        ? 'Set EMBEDDINGGEMMA_MODEL and EMBEDDINGGEMMA_CORPUS to the pinned files'
-        : false,
-  );
+    });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }
