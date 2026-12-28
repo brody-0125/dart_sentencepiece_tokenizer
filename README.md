@@ -605,8 +605,11 @@ or at the end of the input if nothing was trimmed.
 Whitespace folding only affects ASCII spaces after character mapping.
 An identity map preserves tabs and newlines. Without byte fallback,
 consecutive unknown characters (including an unknown CRLF pair) share
-one unknown ID and one source span. Check saved IDs and token budgets
-for inputs containing runs of unknown characters.
+one unknown ID and one source span. The vocabulary's `UNKNOWN` entry
+determines the ID even when the trainer omits `unk_id`. Its label is
+still available by ID, but cannot participate in BPE merges. Check
+saved IDs and token budgets for inputs containing runs of unknown
+characters or the literal spelling of a custom unknown label.
 
 A user-defined symbol counts as one normalization unit. For example, if
 two spaces form a symbol, `"hello  world"` retains both internal spaces

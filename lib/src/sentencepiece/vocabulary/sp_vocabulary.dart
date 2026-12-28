@@ -63,6 +63,7 @@ class SpVocabulary {
     final pieces = model.pieces;
     final spec = model.trainerSpec;
     final nativeUnigram = spec.isUnigram && spec.nativeUnigram;
+    final nativeBpe = spec.isBpe && spec.nativeBpe;
     final size = pieces.length;
 
     final pieceToId = <String, int>{};
@@ -92,7 +93,7 @@ class SpVocabulary {
 
       // Native models identify UNK by piece type. The trainer's unk_id
       // can be omitted even when ID 0 is an ordinary vocabulary piece.
-      if (nativeUnigram && piece.isUnknown) {
+      if ((nativeUnigram || nativeBpe) && piece.isUnknown) {
         unkId = i;
         unkPiece = text;
       }
@@ -127,7 +128,7 @@ class SpVocabulary {
       userDefined: userDefined,
       byteToId: byteToId,
       nativeUnigram: nativeUnigram,
-      nativeBpe: spec.isBpe && spec.nativeBpe,
+      nativeBpe: nativeBpe,
       hfUnigramDecoder: spec.hfUnigramDecoder,
       unkId: unkId,
       bosId: spec.bosId,
@@ -166,6 +167,13 @@ class SpVocabulary {
   }
 
   bool get fuseBpeUnknowns => nativeBpe && !hasByteFallback;
+
+  /// A native UNKNOWN label names a fallback ID, not a literal BPE symbol.
+  /// Excluding it from merges keeps each unknown at one rune until fusion.
+  int? bpeSymbolId(String text) {
+    final id = _pieceToId[text];
+    return nativeBpe && id == unkId ? null : id;
+  }
 
   List<int> tokenizeBpe(
     String text,
