@@ -705,7 +705,7 @@ rules. To rerun this job with Python 3.12 in a virtual environment, run
 
 ```bash
 dart pub get
-python -m pip install sentencepiece==0.2.1 protobuf==7.37.1
+python -m pip install -r .github/requirements-parity.txt
 python scripts/bpe_unknown_parity.py
 ```
 
@@ -720,10 +720,11 @@ tokenizer.json and `native-t5` uses the original SentencePiece binary.
 ```bash
 dart run tool/fixtures.dart fetch native-xlm-r
 dart run tool/fixtures.dart run native-xlm-r
+dart run tool/fixtures.dart run hf-minilm
 
 # Only native-t5 and native-embeddinggemma need live Python comparisons.
 # Use Python 3.12 in a virtual environment with python on PATH.
-python -m pip install sentencepiece==0.2.1
+python -m pip install -r .github/requirements-parity.txt
 dart run tool/fixtures.dart run native-t5
 dart run tool/fixtures.dart run all
 ```
@@ -747,6 +748,8 @@ Each model reports its revision, counts and failing case
 names. Missing or skipped checks fail the job. A download or integrity
 error means the input was unavailable. For a mismatch, compare the
 expected and actual values in the summary and inspect the full job log.
+MiniLM also loads the verified JSON from disk and checks paired inputs,
+batch padding, offsets and full-width character normalization.
 EmbeddingGemma checks the 262,144-piece vocabulary and each of the 501
 reference rows individually. Both EmbeddingGemma and T5 also exercise
 decoding, padding, truncation, paired inputs and workers.

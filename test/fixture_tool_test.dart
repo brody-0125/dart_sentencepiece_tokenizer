@@ -134,6 +134,8 @@ void main() {
     final plan = fixtures.select('all');
     expect(plan.errors, isEmpty);
     expect(plan.models.map((m) => m.id), containsAll(requiredFixtureIds));
+    expect(fixtures['hf-minilm'].checks, contains('file'));
+    expect(fixtures['hf-minilm'].suites, contains('tokenizer_json_acceptance'));
     for (final id in ['native-t5', 'native-embeddinggemma']) {
       expect(fixtures[id].parity, isTrue, reason: id);
       expect(fixtures[id].checks, contains('routes'), reason: id);
@@ -184,6 +186,15 @@ void main() {
       contains('single/1\nExpected: [1] Actual: [2]'),
     );
     expect((report.skipped, report.failed, report.passed), (1, 1, 0));
+  });
+
+  test('a successful but empty Dart run fails every required MiniLM check', () {
+    final report = Report(fixtures['hf-minilm']);
+    report.dartResults(
+      ProcessResult(0, 0, '{"type":"done","success":true}', ''),
+    );
+    expect(report.summary(), contains('Missing 5'));
+    expect(report.errors, contains('missing'));
   });
 
   test('a missing Python report cannot pass as an empty suite', () {

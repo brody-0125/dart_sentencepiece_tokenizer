@@ -51,10 +51,12 @@
       }
     ],
     "suites": [
-      "huggingface_network"
+      "huggingface_network",
+      "tokenizer_json_acceptance"
     ],
     "checks": [
-      "load"
+      "load",
+      "file"
     ],
     "indexed": {
       "single": 1,
