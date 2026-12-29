@@ -1,15 +1,16 @@
-// Run via hf_normalizer_parity.py. Keep this driver usable against develop.
+// Run via hf_normalizer_parity.py.
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 
 Future<void> main(List<String> args) async {
+  final mode = HfPrecompiledMode.values.byName(args[1]);
   final data = jsonDecode(File(args.first).readAsStringSync()) as List;
   for (final group in data) {
     final spec =
         group['spec'] ?? jsonDecode(File(args.last).readAsStringSync());
-    final t = HuggingFaceTokenizerLoader.fromMap(spec);
+    final t = HuggingFaceTokenizerLoader.fromMap(spec, precompiledMode: mode);
     final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
     final inputs = List<String>.from(group['inputs']);
     final batch = t.encodeBatch(inputs, addSpecialTokens: false);

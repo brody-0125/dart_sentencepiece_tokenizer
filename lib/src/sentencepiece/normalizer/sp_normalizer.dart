@@ -12,6 +12,7 @@ class SpNormalizer {
   final bool removeExtraWhitespaces;
   final bool escapeWhitespaces;
   final String normalizerName;
+  final HfPrecompiledMode precompiledMode;
   final bool _nativeUnigram;
   final bool nativeBpe;
   final bool treatWhitespaceAsSuffix;
@@ -28,6 +29,7 @@ class SpNormalizer {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.normalizerName = '',
+    this.precompiledMode = HfPrecompiledMode.compatible,
     bool nativeUnigram = false,
     this.nativeBpe = false,
     this.treatWhitespaceAsSuffix = false,
@@ -63,6 +65,7 @@ class SpNormalizer {
       removeExtraWhitespaces: spec.removeExtraWhitespaces,
       escapeWhitespaces: spec.escapeWhitespaces,
       normalizerName: spec.name,
+      precompiledMode: spec.precompiledMode,
       nativeUnigram: nativeUnigram,
       nativeBpe: nativeBpe,
       treatWhitespaceAsSuffix: treatWhitespaceAsSuffix,
@@ -124,11 +127,29 @@ class SpNormalizer {
       switch (op.type) {
         case 'Precompiled':
           final output = spans == null ? null : <(int, int)?>[];
-          text = _compiledOperations[i]!.normalize(
-            text,
-            alignment: output,
-            hfSource: spans,
-          );
+          final map = _compiledOperations[i]!;
+          if (precompiledMode == HfPrecompiledMode.compatible) {
+            final next = i + 1 < operations.length ? operations[i + 1] : null;
+            // Only share a CRLF anchor when both mapped spaces will be
+            // collapsed by the very next step. Keep all model input intact.
+            text = map.normalize(
+              text,
+              alignment: output,
+              hfSource: spans,
+              foldCrLf:
+                  next?.type == 'Replace' &&
+                  next!.replacement == ' ' &&
+                  (next.pattern == ' {2,}' || next.pattern == ' +'),
+            );
+          } else {
+            text = map.normalizeGraphemes(
+              text,
+              alignment: output,
+              source: spans,
+              referenceOffsets:
+                  precompiledMode == HfPrecompiledMode.tokenizers0233,
+            );
+          }
           spans = output;
         case 'Prepend':
           final prefix = op.replacement ?? '';

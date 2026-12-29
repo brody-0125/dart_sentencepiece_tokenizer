@@ -62,6 +62,8 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
         'remove_extra_whitespaces': normalizer.removeExtraWhitespaces,
         'escape_whitespaces': normalizer.escapeWhitespaces,
         'normalizer_name': normalizer.normalizerName,
+        if (normalizer.precompiledMode != HfPrecompiledMode.compatible)
+          'hf_precompiled_mode': normalizer.precompiledMode.name,
         if (normalizer.hasCharsmap && normalizer.operations.isEmpty)
           'precompiled_charsmap': base64Encode(
             normalizer.precompiledCharsmapBytes!,
@@ -245,6 +247,13 @@ class TokenizerJsonLoader {
         normalizerData['remove_extra_whitespaces'] as bool? ?? true;
     final escapeWhitespaces =
         normalizerData['escape_whitespaces'] as bool? ?? true;
+    final mode = normalizerData['hf_precompiled_mode'];
+    final precompiledMode = switch (mode) {
+      null || 'compatible' => HfPrecompiledMode.compatible,
+      'grapheme' => HfPrecompiledMode.grapheme,
+      'tokenizers0233' => HfPrecompiledMode.tokenizers0233,
+      _ => throw FormatException('Unknown HF Precompiled mode: $mode'),
+    };
     final normalizerName = normalizerData['normalizer_name'] as String? ?? '';
     Uint8List? precompiledCharsmap;
     final charsmapB64 = normalizerData['precompiled_charsmap'] as String?;
@@ -416,6 +425,7 @@ class TokenizerJsonLoader {
       ),
       normalizerSpec: NormalizerSpec(
         name: normalizerName,
+        precompiledMode: precompiledMode,
         precompiledCharsmap:
             operations.any((operation) => operation.type == 'Precompiled')
             ? null

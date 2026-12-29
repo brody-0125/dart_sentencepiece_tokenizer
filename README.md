@@ -370,14 +370,53 @@ a supplementary character as one rune. These changes can alter IDs. The
 legacy Llama pair (prepend `▁`, then replace spaces with `▁`) still reuses
 leading whitespace. Old flag-only snapshots retain their behavior.
 
-For the reference check, install `tokenizers==0.23.3`, run `dart pub get`,
-then run `python scripts/hf_normalizer_parity.py /path/to/tokenizer.json`
-with the [NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json).
-The script reports known CRLF and decomposed Hangul differences separately.
-Dart retains longest-prefix charsmap matching. HF uses grapheme boundaries
-for short clusters. If a map removes a leading control character, Dart
-points at the actual surviving rune even when the reference reports an
-earlier position. Standalone NFC and NFKC operations remain unsupported.
+#### Choosing Precompiled behavior
+
+The HF loader accepts a `precompiledMode` argument. Pick the mode before
+building an index, caching IDs or storing offsets. Native models ignore these
+settings. Snapshots and parallel workers preserve the selection.
+
+| HfPrecompiledMode | Text mapping | Original rune offsets |
+|---|---|---|
+| `compatible` (default) | Existing longest-prefix matching | Actual source positions. When CR and LF map separately to spaces followed by ` {2,}` or ` +` replacement with one space, the CRLF pair shares the CR anchor. |
+| `grapheme` | HF short-cluster matching | Actual surviving positions, including after a leading deletion |
+| `tokenizers0233` | Same as `grapheme` | Replays the reference's Precompiled edits, including offsets that can point at deleted characters |
+
+```dart
+final tokenizer = HuggingFaceTokenizerLoader.fromJsonFileSync(
+  'tokenizer.json',
+  precompiledMode: HfPrecompiledMode.grapheme,
+);
+```
+
+Both opt-in modes can change IDs. They follow the [HF 0.23.3 Precompiled
+rule](https://github.com/huggingface/tokenizers/blob/v0.23.3/tokenizers/src/normalizers/precompiled.rs)
+with Unicode 17.0 grapheme boundaries. A cluster shorter than six UTF-8 bytes
+uses the first matching trie prefix, consuming the entire cluster. Otherwise,
+or if the lookup fails, each rune is mapped separately. This preserves
+decomposed Hangul jamo in the pinned NLLB example. Standalone NFC and NFKC
+operations remain unsupported.
+
+In `tokenizers0233`, deleting the first control from `U+0001 A B` (three
+runes) gives A the span `[0, 1)`. Use one of the other modes for highlighting
+original text. The option only changes the Precompiled step. Special-token
+templates and other tokenizer behavior stay independent.
+
+Install `tokenizers==0.23.3` and run `dart pub get`. Use the
+[NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json)
+for the Python checks. The default check permits the recorded Hangul
+difference. Both opt-in checks fail on any difference in their test sets.
+
+```bash
+python scripts/hf_normalizer_parity.py tokenizer.json
+python scripts/hf_normalizer_parity.py tokenizer.json --mode grapheme
+python scripts/hf_normalizer_parity.py tokenizer.json --mode tokenizers0233 --extended
+```
+
+Rebuild the generated Unicode table with `python scripts/generate_grapheme_table.py DIR`.
+Place the three pinned UCD files listed in the generator in that directory.
+Run `dart scripts/check_graphemes.dart DIR/GraphemeBreakTest.txt` on the
+[Unicode 17 test data](https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakTest.txt).
 
 For a Hugging Face BPE model, `model.vocab` must map tokens to integer IDs,
 for example `{"a": 0, "b": 1, "ab": 2}`. An array such as

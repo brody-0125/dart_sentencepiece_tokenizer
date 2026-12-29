@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import unicodedata
 
 import tokenizers
 
@@ -59,22 +60,57 @@ def cases(pre):
     yield {"group": "nllb", "inputs": real}
 
 
+def boundaries(pre):
+    # Use the pinned charsmap on a small model so large sweeps are cheap.
+    # Give each jamo and syllable its own ID to catch accidental composition.
+    syllables = [chr(c) for c in range(0xac00, 0xd7a4)]
+    decomposed = [unicodedata.normalize("NFD", c) for c in syllables]
+    alphabet = sorted(set("".join(decomposed) + " AB🫠éffiＡe\u0301"))
+    vocab = {c: i for i, c in enumerate(["<unk>", *alphabet, *syllables])}
+    model = dict(MODEL, vocab=vocab)
+
+    def tiny(name, inputs, ops):
+        return {"group": name, "spec": {"model": model, "normalizer": {
+            "type": "Sequence", "normalizers": ops}}, "inputs": inputs}
+
+    yield tiny("jamo", decomposed, [pre])
+    yield tiny("composed", syllables, [pre])
+    edges = ["", " ", "A", "🫠", "\r", "\n", "\r\n", "  ", "B ", "\t"]
+    crlf = sorted({a + "\r\n" + b for a, b in itertools.product(edges, repeat=2)})
+    yield tiny("crlf", crlf, [pre])
+    yield tiny("crlf-fold", crlf, [pre, replace(" {2,}", " ")])
+    controls = ["", "\x01", "\x01\x02", "\x1e", "\x7f", "\u00ad", "\u200b"]
+    texts = sorted({a + b + c for a, b, c in itertools.product(
+        controls, ["", "A", "🫠", "e\u0301", "ﬃ", "가", "Ａ\u0301", "㍍", "\r\n"],
+        ["", "B", "\x01A", "🫠B", "\x01\x02B"])})
+    yield tiny("controls", texts, [pre])
+    yield tiny("composed-edits", texts, [replace("^A"), pre, replace("B", "A🫠"), pre])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nllb", type=Path)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--mode", choices=["compatible", "grapheme", "tokenizers0233"],
+                        default="compatible")
+    parser.add_argument("--extended", action="store_true",
+                        help="Also check every modern Hangul syllable and boundary probes in tokenizers0233 mode")
     args = parser.parse_args()
+    if args.extended and args.mode != "tokenizers0233":
+        parser.error("--extended requires --mode tokenizers0233 (strict reference comparison)")
     raw = args.nllb.read_bytes()
     if tokenizers.__version__ != "0.23.3" or hashlib.sha256(raw).hexdigest() != SHA:
         raise SystemExit("Requires tokenizers==0.23.3 and the NLLB tokenizer.json pinned in #78")
     model = json.loads(raw)
     groups = list(cases(model["normalizer"]["normalizers"][0]))
+    if args.extended:
+        groups.extend(boundaries(model["normalizer"]["normalizers"][0]))
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "cases.json"
         path.write_text(json.dumps(groups), encoding="utf-8")
         driver = Path(__file__).with_name("check_hf_normalizer.dart")
-        lines = subprocess.check_output(["dart", str(driver), str(path), str(args.nllb)],
-                                        encoding="utf-8").splitlines()
+        lines = subprocess.check_output(["dart", str(driver), str(path), args.mode, str(args.nllb)],
+                                        encoding="utf-8").rstrip("\n").split("\n")
     if len(lines) != sum(len(g["inputs"]) for g in groups):
         raise RuntimeError("Incomplete Dart output")
     results = iter(map(json.loads, lines))
@@ -96,12 +132,12 @@ def main():
     errors = [r for r in rows if r["dart"] != r["python"]]
     for r in errors[:8]:
         print(r)
-    # Pin both known deviations precisely. A new difference, even for one
-    # of these inputs, must fail. A future fix can match Python directly.
+    # Only the ID-preserving mode retains the original Hangul normalization.
     known = {
-        "hello\r\nworld": ["hello world", [133863, 15697], [[0, 5], [6, 12]]],
         "한글": ["한글", [2180, 250636], [[0, 1], [3, 4]]],
     }
+    if args.mode != "compatible":
+        known.clear()
     unexpected = [r for r in errors if r["group"] != "nllb" or known.get(r["text"]) != r["dart"]]
     if unexpected:
         raise SystemExit(f"{len(unexpected)} unexpected differences")

@@ -64,6 +64,7 @@ class _HfMetadata {
   final List<SpAddedToken> addedTokens;
   final Set<String> specialContents;
   final List<NormalizerOperation> normalizerOperations;
+  final HfPrecompiledMode precompiledMode;
   final PreTokenizerSpec? preTokenizer;
 
   const _HfMetadata({
@@ -87,6 +88,7 @@ class _HfMetadata {
     this.addedTokens = const [],
     this.specialContents = const {},
     this.normalizerOperations = const [],
+    required this.precompiledMode,
     this.preTokenizer,
   });
 }
@@ -106,15 +108,17 @@ class HuggingFaceTokenizerLoader {
   static SentencePieceTokenizer fromJsonString(
     String json, {
     SentencePieceConfig? config,
+    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
   }) {
     final data = jsonDecode(json) as Map<String, dynamic>;
-    return fromMap(data, config: config);
+    return fromMap(data, config: config, precompiledMode: precompiledMode);
   }
 
   /// Create tokenizer from a pre-parsed HuggingFace tokenizer.json map.
   static SentencePieceTokenizer fromMap(
     Map<String, dynamic> data, {
     SentencePieceConfig? config,
+    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
   }) {
     final modelData = data['model'] as Map<String, dynamic>?;
     if (modelData == null) {
@@ -138,7 +142,7 @@ class HuggingFaceTokenizerLoader {
       );
     }
 
-    final meta = _parseMetadata(data);
+    final meta = _parseMetadata(data, precompiledMode);
 
     final SentencePieceConfig finalConfig;
     if (config != null) {
@@ -182,18 +186,28 @@ class HuggingFaceTokenizerLoader {
   static Future<SentencePieceTokenizer> fromJsonFile(
     String path, {
     SentencePieceConfig? config,
+    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
   }) async {
     final json = await File(path).readAsString();
-    return fromJsonString(json, config: config);
+    return fromJsonString(
+      json,
+      config: config,
+      precompiledMode: precompiledMode,
+    );
   }
 
   /// Load tokenizer from HuggingFace tokenizer.json file synchronously.
   static SentencePieceTokenizer fromJsonFileSync(
     String path, {
     SentencePieceConfig? config,
+    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
   }) {
     final json = File(path).readAsStringSync();
-    return fromJsonString(json, config: config);
+    return fromJsonString(
+      json,
+      config: config,
+      precompiledMode: precompiledMode,
+    );
   }
 
   static SentencePieceModel _parseUnigramModel(
@@ -365,10 +379,14 @@ class HuggingFaceTokenizerLoader {
       removeExtraWhitespaces: meta.removeExtraWhitespaces,
       escapeWhitespaces: meta.escapeWhitespaces,
       operations: meta.normalizerOperations,
+      precompiledMode: meta.precompiledMode,
     );
   }
 
-  static _HfMetadata _parseMetadata(Map<String, dynamic> data) {
+  static _HfMetadata _parseMetadata(
+    Map<String, dynamic> data,
+    HfPrecompiledMode precompiledMode,
+  ) {
     final addedTokens = parseAddedTokens(data['added_tokens']);
 
     // Identify special tokens from added_tokens.
@@ -454,6 +472,7 @@ class HuggingFaceTokenizerLoader {
       addedTokens: addedTokens,
       specialContents: specialContents,
       normalizerOperations: normalizer.operations,
+      precompiledMode: precompiledMode,
       preTokenizer: preTokenizer,
     );
   }

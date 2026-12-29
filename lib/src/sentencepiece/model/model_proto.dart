@@ -131,6 +131,19 @@ class TrainerSpec {
   String toString() => 'TrainerSpec(type: $modelType, vocab: $vocabSize)';
 }
 
+/// Hugging Face Precompiled matching and source-offset policy.
+enum HfPrecompiledMode {
+  /// Preserve existing Dart token IDs and track surviving source runes.
+  compatible,
+
+  /// Use HF grapheme matching and retain actual source positions.
+  grapheme,
+
+  /// Also emulate tokenizers 0.23.3's edit accounting. Leading deletions
+  /// can produce offsets that point at deleted input.
+  tokenizers0233,
+}
+
 /// Normalization specification from the model.
 class NormalizerSpec {
   final String name;
@@ -139,6 +152,7 @@ class NormalizerSpec {
   final bool removeExtraWhitespaces;
   final bool escapeWhitespaces;
   final List<NormalizerOperation> operations;
+  final HfPrecompiledMode precompiledMode;
 
   const NormalizerSpec({
     this.name = '',
@@ -147,6 +161,7 @@ class NormalizerSpec {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.operations = const [],
+    this.precompiledMode = HfPrecompiledMode.compatible,
   });
 
   @override

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../trie.dart';
 import '../literal_utf8.dart';
+import 'grapheme.dart';
 
 /// Decoder for SentencePiece's precompiled character normalization map.
 ///
@@ -74,6 +75,7 @@ class PrecompiledCharsmap {
     String input, {
     List<(int, int)?>? alignment,
     List<(int, int)?>? hfSource,
+    bool foldCrLf = false,
   }) {
     if (input.isEmpty || _array.isEmpty) {
       if (alignment != null) {
@@ -91,8 +93,9 @@ class PrecompiledCharsmap {
     var source = 0;
     var pos = 0;
     var utf16 = 0;
+    var mappedCrEnd = -1;
     while (pos < inputBytes.length) {
-      final match = _longestPrefixMatch(
+      final match = _prefixMatch(
         inputBytes,
         pos,
         _userDefinedPrefix?.call(input, utf16),
@@ -112,6 +115,16 @@ class PrecompiledCharsmap {
         }
         if (alignment != null) {
           final count = _runeCount(replacement);
+          // UAX #29 GB3 joins CR and LF. When a later space fold consumes
+          // both outputs, let the last space inherit CR's source position.
+          var anchor = start;
+          if (foldCrLf &&
+              matchLength == 1 &&
+              replacement.length == 1 &&
+              replacement.first == 0x20) {
+            if (inputBytes[pos] == 0x0d) mappedCrEnd = pos + 1;
+            if (inputBytes[pos] == 0x0a && pos == mappedCrEnd) anchor--;
+          }
           // Keep deletions as source gaps until leading whitespace has
           // been identified. Expansion boundaries stay at the source start.
           for (var i = 0; i < count; i++) {
@@ -121,7 +134,7 @@ class PrecompiledCharsmap {
               // HF maps positionally, then repeats the last consumed rune.
               // A contraction drops trailing inputs, including combining marks.
               alignment.add(
-                hfSource[start + i < source ? start + i : source - 1],
+                hfSource[anchor + i < source ? anchor + i : source - 1],
               );
             }
           }
@@ -153,14 +166,97 @@ class PrecompiledCharsmap {
     return decodeLiteralUtf8(output.takeBytes());
   }
 
-  /// Find the longest prefix match starting at [start] in [input].
+  /// HF probes the first trie leaf in a grapheme shorter than six UTF-8
+  /// bytes. If that fails, or for longer clusters, it probes individual
+  /// runes. A short-cluster hit consumes the whole cluster, even if the
+  /// trie matched only a prefix (e.g. CR in CRLF).
+  String normalizeGraphemes(
+    String input, {
+    required List<(int, int)?>? alignment,
+    required List<(int, int)?>? source,
+    required bool referenceOffsets,
+  }) {
+    if (_array.isEmpty || input.isEmpty) {
+      if (source != null) alignment!.addAll(source);
+      return input;
+    }
+    final bytes = utf8.encode(input);
+    final output = BytesBuilder(copy: false);
+    final edits = referenceOffsets && source != null ? <int>[] : null;
+    var pos = 0;
+    var index = 0;
+    void emit(int end, int consumed, Uint8List? mapped) {
+      if (mapped == null) {
+        for (var i = pos; i < end; i++) {
+          output.addByte(bytes[i]);
+        }
+      } else {
+        output.add(mapped);
+      }
+      if (source != null) {
+        final count = mapped == null ? 1 : _runeCount(mapped);
+        if (edits == null) {
+          for (var i = 0; i < count; i++) {
+            alignment!.add(source[index + (i < consumed ? i : consumed - 1)]);
+          }
+        } else {
+          // tokenizers 0.23.3 records removals on the preceding output.
+          // At the beginning there is no such output and initial_offset
+          // remains zero. Keep this behavior confined to reference mode.
+          for (var i = 0; i < count; i++) {
+            edits.add(i < consumed ? 0 : 1);
+          }
+          if (count < consumed && edits.isNotEmpty) {
+            edits.last += count - consumed;
+          }
+        }
+      }
+      pos = end;
+      index += consumed;
+    }
+
+    for (final stop in graphemeEnds(input)) {
+      var end = pos;
+      for (var i = index; i < stop; i++) {
+        end += _utf8CharLength(bytes[end]);
+      }
+      if (stop - index > 1 && end - pos < 6) {
+        final hit = _prefixMatch(bytes, pos, null, firstBefore: end);
+        if (hit != null) {
+          emit(end, stop - index, hit.$2);
+          continue;
+        }
+      }
+      while (pos < end) {
+        final next = pos + _utf8CharLength(bytes[pos]);
+        final hit = _prefixMatch(bytes, pos, null, firstBefore: next);
+        emit(next, 1, hit?.$2);
+      }
+    }
+    if (edits != null) {
+      var cursor = 0;
+      for (final edit in edits) {
+        if (edit > 0) {
+          alignment!.add(cursor == 0 ? (0, 0) : source![cursor - 1]);
+        } else {
+          alignment!.add(source![cursor]);
+          cursor += 1 - edit;
+        }
+      }
+    }
+    return decodeLiteralUtf8(output.takeBytes());
+  }
+
+  /// Longest prefix for SentencePiece. HF can request the first leaf
+  /// within a bounded rune or grapheme using [firstBefore].
   ///
   /// Returns the consumed byte length and the replacement bytes.
-  (int, Uint8List)? _longestPrefixMatch(
+  (int, Uint8List)? _prefixMatch(
     Uint8List input,
     int start,
-    TrieMatch? symbol,
-  ) {
+    TrieMatch? symbol, {
+    int? firstBefore,
+  }) {
     // Protect a symbol only at the current cursor. A charsmap rule starting
     // earlier can already have consumed part of it (e.g. a combining mark).
     if (symbol != null) {
@@ -175,8 +271,10 @@ class PrecompiledCharsmap {
     var longestLength = 0;
     var longestValue = 0;
 
-    for (var i = start; i < input.length; i++) {
+    final limit = firstBefore ?? input.length;
+    for (var i = start; i < limit; i++) {
       final c = input[i];
+      if (firstBefore != null && c == 0) break;
 
       nodePos ^= c;
       if (nodePos >= arrayLen) break;
@@ -190,6 +288,7 @@ class PrecompiledCharsmap {
         if (nodePos >= arrayLen) break;
         longestValue = _value(_array[nodePos]);
         longestLength = i - start + 1;
+        if (firstBefore != null) break;
       }
     }
 
