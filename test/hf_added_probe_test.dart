@@ -78,4 +78,38 @@ void main() {
       }
     }
   });
+
+  for (final mode in HfCompatibilityMode.values) {
+    test('${mode.name} preserves ties and longest matches across buckets', () {
+      const literal = {'content': ' X'};
+      const strip = {'content': 'X', 'lstrip': true};
+      for (final reverse in [false, true]) {
+        final t = _tokenizer([
+          if (reverse) ...[strip, literal] else ...[literal, strip],
+          {'content': '🫠'},
+          {'content': '🫠X'},
+          {'content': 'AX'},
+        ], mode: mode);
+        for (final model in [
+          t,
+          TokenizerJsonLoader.fromJsonString(t.toJson()),
+        ]) {
+          final e = model.encode(' X🫠XAX', addSpecialTokens: false);
+          expect(e.ids, [4, 7, 8]);
+          expect(e.offsets, [(0, 2), (2, 4), (4, 6)]);
+          expect(model.encode('   X', addSpecialTokens: false).ids, [
+            reverse ? 4 : 5,
+          ]);
+        }
+      }
+    });
+
+    test('${mode.name} bounds fallback replication without dropping rules', () {
+      final t = _tokenizer([
+        for (final c in ['A', 'B', 'E', 'F']) {'content': c},
+        for (final c in ['X', 'Y', 'Z']) {'content': c, 'lstrip': true},
+      ], mode: mode);
+      expect(t.encode('A  XB  Z', addSpecialTokens: false).ids, [4, 8, 5, 10]);
+    });
+  }
 }
