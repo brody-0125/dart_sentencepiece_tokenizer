@@ -542,7 +542,7 @@ class HuggingFaceTokenizerLoader {
             );
           }
           try {
-            RegExp(pattern);
+            RegExp(pattern, unicode: true);
           } on FormatException catch (error) {
             throw FormatException('Invalid Replace normalizer pattern: $error');
           }
@@ -579,17 +579,23 @@ class HuggingFaceTokenizerLoader {
 
     visit(data);
 
-    // Keep the legacy flag implementation for old JSON pipelines. Once a
-    // Precompiled step exists, every supported step must run in JSON order.
-    final hasPrecompiled = operations.any(
-      (operation) => operation.type == 'Precompiled',
-    );
+    // The legacy SentencePiece prefix convention reuses leading whitespace.
+    // Running this exact pair literally would add an extra token to existing
+    // Llama encodings. Any additional edits require the ordered pipeline.
+    final legacyPrefix =
+        operations.length == 2 &&
+        operations.first.type == 'Prepend' &&
+        operations.first.replacement == '▁' &&
+        operations.last.type == 'Replace' &&
+        operations.last.pattern == ' ' &&
+        operations.last.replacement == '▁';
+
     return (
       addDummyPrefix: addDummyPrefix,
       escapeWhitespaces: escapeWhitespaces,
       provesLiteralSpacesAbsent: provesLiteralSpacesAbsent,
       removeExtraWhitespaces: removeExtraWhitespaces,
-      operations: hasPrecompiled ? List.unmodifiable(operations) : const [],
+      operations: legacyPrefix ? const [] : List.unmodifiable(operations),
     );
   }
 

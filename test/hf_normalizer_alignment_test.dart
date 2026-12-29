@@ -1,0 +1,266 @@
+import 'dart:convert';
+
+import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
+import 'package:test/test.dart';
+
+import 'precompiled_charsmap_builder.dart';
+
+typedef _Op = Map<String, dynamic>;
+
+final _map = <String, dynamic>{
+  'type': 'Precompiled',
+  'precompiled_charsmap': base64Encode(
+    buildPrecompiledCharsmapBlob({
+      'Ａ': 'A',
+      'ﬃ': 'ffi',
+      'e\u0301': 'é',
+      '\x01': '',
+    }),
+  ),
+};
+
+_Op _replace(String pattern, [String content = '']) => {
+  'type': 'Replace',
+  'pattern': {'Regex': pattern},
+  'content': content,
+};
+
+SentencePieceTokenizer _model(List<_Op> ops, {_Op? pre, bool added = false}) =>
+    HuggingFaceTokenizerLoader.fromMap({
+      'normalizer': {'type': 'Sequence', 'normalizers': ops},
+      'pre_tokenizer': pre,
+      if (added)
+        'added_tokens': [
+          {'id': 4, 'content': '<X>', 'normalized': false, 'special': true},
+        ],
+      'model': {
+        'type': 'BPE',
+        'unk_token': '<unk>',
+        'vocab': {'A': 0, 'B': 1, '🫠': 2, '<unk>': 3},
+        'merges': <String>[],
+      },
+    });
+
+void main() {
+  // Independent goldens for the surviving rune indices in issue #78.
+  const inputs = ['AA', '🫠AA', 'BAAB', 'A🫠A', 'A', ''];
+  const survivors = <String, List<List<int>>>{
+    '^A': [
+      [1],
+      [0, 1, 2],
+      [0, 1, 2, 3],
+      [1, 2],
+      [],
+      [],
+    ],
+    r'A$': [
+      [0],
+      [0, 1],
+      [0, 1, 2, 3],
+      [0, 1],
+      [],
+      [],
+    ],
+    '^🫠A': [
+      [0, 1],
+      [2],
+      [0, 1, 2, 3],
+      [0, 1, 2],
+      [0],
+      [],
+    ],
+    'A': [
+      [],
+      [0],
+      [0, 3],
+      [1],
+      [],
+      [],
+    ],
+    'B': [
+      [0, 1],
+      [0, 1, 2],
+      [1, 2],
+      [0, 1, 2],
+      [0],
+      [],
+    ],
+  };
+  for (final rule in survivors.keys) {
+    test('ordered deletion $rule preserves surviving rune positions', () async {
+      final t = _model([_map, _replace(rule)]);
+      final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
+      final batch = t.encodeBatch(inputs, addSpecialTokens: false);
+      final workers = await t.encodeBatchParallel(
+        // Repeat to exceed the eight-input isolate threshold.
+        [...inputs, ...inputs],
+        numWorkers: 2,
+        addSpecialTokens: false,
+      );
+      for (final (i, text) in inputs.indexed) {
+        final runes = text.runes.toList();
+        final indices = survivors[rule]![i];
+        final expected = String.fromCharCodes(indices.map((j) => runes[j]));
+        final spans = [for (final j in indices) (j, j + 1)];
+        expect(t.normalizer.normalize(text), expected);
+        for (final e in [
+          t.encode(text, addSpecialTokens: false),
+          restored.encode(text, addSpecialTokens: false),
+          batch[i],
+          workers[i],
+          workers[i + inputs.length],
+        ]) {
+          expect(e.ids, [
+            for (final r in expected.runes) 'AB🫠'.runes.toList().indexOf(r),
+          ], reason: text);
+          expect(e.offsets, spans, reason: text);
+        }
+      }
+    });
+  }
+  const prepend = {'type': 'Prepend', 'prepend': '🫠B'};
+  void check(
+    String name,
+    List<_Op> ops,
+    String input,
+    String expected,
+    List<(int, int)> spans,
+  ) {
+    test(name, () {
+      final t = _model(ops);
+      for (final model in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+        final (text, alignment) = model.normalizer.normalizeWithAlignment(
+          input,
+        );
+        expect(text, expected);
+        expect(model.normalizer.normalize(input), text);
+        expect(alignment, spans);
+        expect(alignment, hasLength(text.runes.length));
+        expect(model.encode(input, addSpecialTokens: false).offsets, spans);
+      }
+    });
+  }
+
+  check(
+    'same final string can have different source positions',
+    [_map, _replace('AB', 'AB')],
+    'AB',
+    'AB',
+    [(1, 2), (1, 2)],
+  );
+  check(
+    'replacement and expansion inherit the last matched source',
+    [_map, _replace('🫠A', 'A🫠B')],
+    'B🫠AB',
+    'BA🫠BB',
+    [(0, 1), (2, 3), (2, 3), (2, 3), (3, 4)],
+  );
+  check(
+    'a regex dot consumes a complete supplementary rune',
+    [_map, _replace('^.', 'B')],
+    '🫠A',
+    'BA',
+    [(0, 1), (1, 2)],
+  );
+  check(
+    'prepend anchors after deletion',
+    [_map, _replace('^A'), prepend],
+    'AB',
+    '🫠BB',
+    [(1, 2), (1, 2), (1, 2)],
+  );
+  check(
+    'empty intermediate text stays empty',
+    [_map, _replace('A'), prepend],
+    'AA',
+    '',
+    [],
+  );
+  check(
+    'zero-width matches use the preceding source or the initial boundary',
+    [_map, _replace(r'^|(?=B)|$', 'A')],
+    '🫠B',
+    'A🫠ABA',
+    [(0, 0), (0, 1), (0, 1), (1, 2), (1, 2)],
+  );
+  check(
+    'precompiled contraction, expansion, deletion and suffix',
+    [_map],
+    'e\u0301ﬃ\x01Ａ🫠',
+    'éffiA🫠',
+    [(0, 1), (2, 3), (2, 3), (2, 3), (4, 5), (5, 6)],
+  );
+  check(
+    'nested operations and multiple maps compose prior offsets',
+    [
+      _replace('A', 'ＡＢ'),
+      {
+        'type': 'Sequence',
+        'normalizers': [_map, _replace('Ｂ'), _map],
+      },
+    ],
+    '🫠AB',
+    '🫠AB',
+    [(0, 1), (1, 2), (2, 3)],
+  );
+  check(
+    'literal punctuation and replacement-only sequences',
+    [
+      {
+        'type': 'Replace',
+        'pattern': {'String': '.'},
+        'content': '',
+      },
+      _replace('B', 'AA'),
+    ],
+    '🫠.B',
+    '🫠AA',
+    [(0, 1), (2, 3), (2, 3)],
+  );
+  check(
+    'a deleted leading control leaves a gap in original rune positions',
+    [_map],
+    '\x01AB',
+    'AB',
+    [(1, 2), (2, 3)],
+  );
+  test('legacy Llama prefix reuses existing leading whitespace', () {
+    final t = _model([
+      {'type': 'Prepend', 'prepend': '▁'},
+      {
+        'type': 'Replace',
+        'pattern': {'String': ' '},
+        'content': '▁',
+      },
+    ]);
+    for (final model in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+      expect(model.normalizer.normalize(' A'), '▁A');
+      expect(model.encode(' A', addSpecialTokens: false).ids, [3, 0]);
+    }
+  });
+  test('added-token segments keep their base after deletions', () {
+    final t = _model([_map, _replace('A')], added: true);
+    final e = t.encode('A🫠<X>AB', addSpecialTokens: false);
+    expect(e.ids, [2, 4, 1]);
+    expect(e.offsets, [(1, 2), (2, 5), (6, 7)]);
+  });
+  test('Metaspace prefix inherits the first surviving rune of each word', () {
+    final t = _model(
+      [_map, _replace('A')],
+      pre: {
+        'type': 'Sequence',
+        'pretokenizers': [
+          {'type': 'WhitespaceSplit'},
+          {
+            'type': 'Metaspace',
+            'replacement': '▁',
+            'prepend_scheme': 'always',
+            'split': true,
+          },
+        ],
+      },
+    );
+    final e = t.encode('AB A🫠', addSpecialTokens: false);
+    expect(e.offsets, [(1, 2), (1, 2), (4, 5), (4, 5)]);
+  });
+}

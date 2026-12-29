@@ -1271,15 +1271,20 @@ class SentencePieceTokenizer {
 
   List<_PipelineChunk> _buildPipelineChunks(String original) {
     final spec = _preTokenizer;
-    if ((_algorithm is UnigramAlgorithm || _normalizer.nativeBpe) &&
+    final ordered = _normalizer.operations.isNotEmpty;
+    final native =
         spec == null &&
-        _normalizer.operations.isEmpty) {
-      final (text, alignment) = _normalizer.normalizeWithAlignment(original);
-      return [_PipelineChunk(text: text, alignment: alignment, wordId: null)];
+        (_algorithm is UnigramAlgorithm || _normalizer.nativeBpe);
+    late final String normalized;
+    final List<(int, int)?> source;
+    late final chars = normalized.runes.toList();
+    if (ordered || native) {
+      (normalized, source) = _normalizer.normalizeWithAlignment(original);
+    } else {
+      // Only legacy flag-based pipelines need post-hoc alignment.
+      normalized = _normalizer.normalize(original);
+      source = _alignNormalizedText(original, normalized, chars);
     }
-    final normalized = _normalizer.normalize(original);
-    final chars = normalized.runes.toList();
-    final source = _alignNormalizedText(original, normalized, chars);
     if (spec == null) {
       return [
         _PipelineChunk(text: normalized, alignment: source, wordId: null),
@@ -1304,6 +1309,7 @@ class SentencePieceTokenizer {
           wordAlignment.add(source[i]);
           i++;
         }
+        final wordStart = wordAlignment.first;
         if (spec.useMetaspace &&
             _startsWith(wordChars, 0, spec.replacement.runes.toList())) {
           final markerLength = spec.replacement.runes.length;
@@ -1321,12 +1327,15 @@ class SentencePieceTokenizer {
           _PipelineChunk(
             text: String.fromCharCodes([...marker, ...wordChars]),
             alignment: [
-              ...List<(int, int)?>.filled(marker.length, null),
+              ...List<(int, int)?>.filled(
+                marker.length,
+                ordered ? wordStart : null,
+              ),
               ...wordAlignment,
             ],
             wordId: wordIndex,
             leadingMarkerLength: marker.length,
-            includeLeadingMarker: false,
+            includeLeadingMarker: ordered,
           ),
         );
         wordIndex++;
@@ -1356,7 +1365,10 @@ class SentencePieceTokenizer {
         transformedChars.insertAll(0, replacement);
         transformedAlignment.insertAll(
           0,
-          List<(int, int)?>.filled(replacement.length, null),
+          List<(int, int)?>.filled(
+            replacement.length,
+            ordered ? transformedAlignment.first : null,
+          ),
         );
       }
 
@@ -1510,7 +1522,9 @@ class SentencePieceTokenizer {
       if (!includeLeadingMarker && i < leadingMarkerLength) continue;
       final span = alignment[i];
       if (span == null) continue;
-      final left = i < leadingMarkerLength ? span.$2 - 1 : span.$1;
+      final left = i < leadingMarkerLength && _normalizer.operations.isEmpty
+          ? span.$2 - 1
+          : span.$1;
       if (first == null || left < first) first = left;
       if (span.$2 > last) last = span.$2;
     }

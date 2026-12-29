@@ -348,7 +348,7 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - Unigram and BPE model types
 - BPE `merges` entries in both legacy string and `[left, right]` pair formats
 - Special token detection (unk, bos, eos, pad)
-- Direct and nested `Precompiled` normalizers with ordered `Replace` operations
+- Ordered `Precompiled`, `Replace` and `Prepend` operations, including nested sequences
 - `WhitespaceSplit` and `Metaspace` pre-tokenizers, including current and legacy configuration fields
 - The Gemma-family no-op `Split` form when the normalizer has already converted literal spaces to `▁`
 - `TemplateProcessing` BOS/EOS post-processing with declared special-token IDs
@@ -356,6 +356,28 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - Unigram consecutive unknown-token fusion (`fuse_unk`)
 - Independent Unigram byte fallback and decoder configuration
 - Added tokens beyond base vocabulary
+
+Ordered normalizers carry half-open original rune offsets through every edit.
+For example, deleting `^A` from `AA` leaves `(1, 2)`, while deleting `A$`
+leaves `(0, 1)`. Replace output inherits the final matched rune. A zero-width
+match inherits the preceding rune or `(0, 0)` at the start. Prepend uses the
+first surviving rune. Precompiled maps align positionally and repeat the
+last input span on expansion. Native SentencePiece keeps its own boundaries.
+
+Reloading HF JSON now also applies standalone replacements and prepends that
+older loaders reduced to whitespace flags. Unicode regular expressions treat
+a supplementary character as one rune. These changes can alter IDs. The
+legacy Llama pair (prepend `▁`, then replace spaces with `▁`) still reuses
+leading whitespace. Old flag-only snapshots retain their behavior.
+
+For the reference check, install `tokenizers==0.23.3`, run `dart pub get`,
+then run `python scripts/hf_normalizer_parity.py /path/to/tokenizer.json`
+with the [NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json).
+The script reports known CRLF and decomposed Hangul differences separately.
+Dart retains longest-prefix charsmap matching. HF uses grapheme boundaries
+for short clusters. If a map removes a leading control character, Dart
+points at the actual surviving rune even when the reference reports an
+earlier position. Standalone NFC and NFKC operations remain unsupported.
 
 For a Hugging Face BPE model, `model.vocab` must map tokens to integer IDs,
 for example `{"a": 0, "b": 1, "ab": 2}`. An array such as

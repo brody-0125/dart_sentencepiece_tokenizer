@@ -21,6 +21,7 @@ class SpNormalizer {
   /// Ordered Hugging Face normalizer operations, when present.
   final List<NormalizerOperation> operations;
   final Map<int, PrecompiledCharsmap> _compiledOperations = {};
+  final Map<int, RegExp> _patterns = {};
 
   SpNormalizer({
     this.addDummyPrefix = true,
@@ -108,34 +109,89 @@ class SpNormalizer {
   String normalize(String text) {
     if (text.isEmpty) return text;
 
-    if (operations.isNotEmpty) {
-      var result = text;
-      for (var i = 0; i < operations.length; i++) {
-        final operation = operations[i];
-        switch (operation.type) {
-          case 'Precompiled':
-            result = _compiledOperations[i]!.normalize(result);
-          case 'Prepend':
-            result = '${operation.replacement ?? ''}$result';
-          case 'Replace':
-            final pattern = operation.pattern;
-            final replacement = operation.replacement;
-            if (pattern == null || replacement == null) {
-              throw const FormatException(
-                'Replace normalizer is missing pattern or replacement',
-              );
-            }
-            result = result.replaceAll(RegExp(pattern), replacement);
-          default:
-            throw UnsupportedError(
-              'Unsupported normalizer operation: ${operation.type}',
-            );
-        }
-      }
-      return result;
-    }
+    if (operations.isEmpty) return _normalizeNative(text, null);
+    return _normalizeOrdered(text, null).$1;
+  }
 
-    return _normalizeNative(text, null);
+  // Each stage reads the previous stage's original rune spans. A null list
+  // keeps normalize() and added-token probes on a text-only path.
+  (String, List<(int, int)?>?) _normalizeOrdered(
+    String text,
+    List<(int, int)?>? spans,
+  ) {
+    for (var i = 0; i < operations.length && text.isNotEmpty; i++) {
+      final op = operations[i];
+      switch (op.type) {
+        case 'Precompiled':
+          final output = spans == null ? null : <(int, int)?>[];
+          text = _compiledOperations[i]!.normalize(
+            text,
+            alignment: output,
+            hfSource: spans,
+          );
+          spans = output;
+        case 'Prepend':
+          final prefix = op.replacement ?? '';
+          if (spans != null && prefix.isNotEmpty) {
+            spans.insertAll(0, List.filled(prefix.runes.length, spans.first));
+          }
+          text = prefix + text;
+        case 'Replace':
+          final pattern = op.pattern;
+          final replacement = op.replacement;
+          if (pattern == null || replacement == null) {
+            throw const FormatException(
+              'Replace normalizer is missing pattern or replacement',
+            );
+          }
+          final regex = _patterns[i] ??= RegExp(pattern, unicode: true);
+          if (spans == null) {
+            text = text.replaceAll(regex, replacement);
+          } else {
+            (text, spans) = _replace(text, spans, regex, replacement);
+          }
+        default:
+          throw UnsupportedError(
+            'Unsupported normalizer operation: ${op.type}',
+          );
+      }
+    }
+    return (text, spans);
+  }
+
+  (String, List<(int, int)?>) _replace(
+    String text,
+    List<(int, int)?> spans,
+    RegExp regex,
+    String replacement,
+  ) {
+    // RegExp reports UTF-16 indices. Walk forward once, even for adjacent
+    // matches and zero-width insertions around supplementary characters.
+    final runes = text.runes.iterator;
+    var unit = 0;
+    var cursor = 0;
+    final output = <(int, int)?>[];
+    final count = replacement.runes.length;
+    final result = text.replaceAllMapped(regex, (match) {
+      while (unit < match.end) {
+        runes.moveNext();
+        if (unit < match.start) output.add(spans[cursor]);
+        cursor++;
+        unit += runes.currentSize;
+      }
+      // HF Replace attaches every emitted rune to the last consumed rune.
+      // At an empty match this is the previous rune, or the start boundary.
+      final anchor = cursor == 0 ? (0, 0) : spans[cursor - 1];
+      for (var i = 0; i < count; i++) {
+        output.add(anchor);
+      }
+      return replacement;
+    });
+    if (cursor == 0 && output.isEmpty) return (text, spans);
+    while (cursor < spans.length) {
+      output.add(spans[cursor++]);
+    }
+    return (result, output);
   }
 
   /// Backward-compatible Unigram entry point for [normalizeWithAlignment].
@@ -145,7 +201,12 @@ class SpNormalizer {
   /// Track source rune spans before escaping spaces.
   /// The synthetic prefix is anchored after any trimmed leading whitespace.
   (String, List<(int, int)?>) normalizeWithAlignment(String text) {
-    assert(operations.isEmpty);
+    if (operations.isNotEmpty) {
+      final (result, spans) = _normalizeOrdered(text, [
+        for (final (i, _) in text.runes.indexed) (i, i + 1),
+      ]);
+      return (result, spans!);
+    }
     final alignment = <(int, int)?>[];
     return (_normalizeNative(text, alignment), alignment);
   }

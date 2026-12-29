@@ -68,12 +68,18 @@ class PrecompiledCharsmap {
   /// Uses leftmost-longest matching via the DARTS trie.
   /// Characters not matched by the trie pass through unchanged.
   /// Invalid UTF-8 bytes are replaced with U+FFFD.
-  String normalize(String input, {List<(int, int)?>? alignment}) {
+  /// When supplied, [hfSource] maps input runes to the original text.
+  /// Native SentencePiece uses different boundaries for expansions.
+  String normalize(
+    String input, {
+    List<(int, int)?>? alignment,
+    List<(int, int)?>? hfSource,
+  }) {
     if (input.isEmpty || _array.isEmpty) {
       if (alignment != null) {
         final length = input.runes.length;
         for (var i = 0; i < length; i++) {
-          alignment.add((i, i + 1));
+          alignment.add(hfSource == null ? (i, i + 1) : hfSource[i]);
         }
       }
       return input;
@@ -109,13 +115,23 @@ class PrecompiledCharsmap {
           // Keep deletions as source gaps until leading whitespace has
           // been identified. Expansion boundaries stay at the source start.
           for (var i = 0; i < count; i++) {
-            alignment.add((start, i == count - 1 ? source : start));
+            if (hfSource == null) {
+              alignment.add((start, i == count - 1 ? source : start));
+            } else {
+              // HF maps positionally, then repeats the last consumed rune.
+              // A contraction drops trailing inputs, including combining marks.
+              alignment.add(
+                hfSource[start + i < source ? start + i : source - 1],
+              );
+            }
           }
         }
         pos += matchLength;
       } else {
         if (alignment != null) {
-          alignment.add((source, source + 1));
+          alignment.add(
+            hfSource == null ? (source, source + 1) : hfSource[source],
+          );
           source++;
         }
         // Unmatched characters pass through for lossless preservation

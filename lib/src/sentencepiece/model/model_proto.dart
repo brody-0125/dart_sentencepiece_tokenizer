@@ -155,9 +155,8 @@ class NormalizerSpec {
 
 /// A serialized Hugging Face normalizer operation.
 ///
-/// The operation list is populated only when the JSON pipeline contains a
-/// precompiled normalizer. Native SentencePiece models continue to use the
-/// flags above, preserving their existing behavior.
+/// Native SentencePiece models and flag-only snapshots continue to use
+/// their original normalization flags.
 class NormalizerOperation {
   final String type;
   final Uint8List? precompiledCharsmap;
