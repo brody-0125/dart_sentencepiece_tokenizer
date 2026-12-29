@@ -29,23 +29,89 @@ SentencePieceTokenizer _model(
   List<_Op> ops, {
   _Op? pre,
   bool added = false,
+  OffsetPolicy policy = OffsetPolicy.original,
   HfCompatibilityMode mode = HfCompatibilityMode.dartDefault,
-}) => HuggingFaceTokenizerLoader.fromMap({
-  'normalizer': {'type': 'Sequence', 'normalizers': ops},
-  'pre_tokenizer': pre,
-  if (added)
-    'added_tokens': [
-      {'id': 4, 'content': '<X>', 'normalized': false, 'special': true},
-    ],
-  'model': {
-    'type': 'BPE',
-    'unk_token': '<unk>',
-    'vocab': {'A': 0, 'B': 1, '🫠': 2, '<unk>': 3},
-    'merges': <String>[],
+}) => HuggingFaceTokenizerLoader.fromMap(
+  {
+    'normalizer': {'type': 'Sequence', 'normalizers': ops},
+    'pre_tokenizer': pre,
+    if (added)
+      'added_tokens': [
+        {'id': 4, 'content': '<X>', 'normalized': false, 'special': true},
+      ],
+    'model': {
+      'type': 'BPE',
+      'unk_token': '<unk>',
+      'vocab': {'A': 0, 'B': 1, '🫠': 2, '<unk>': 3},
+      'merges': <String>[],
+    },
   },
-}, compatibilityMode: mode);
+  compatibilityMode: mode,
+  offsetPolicy: policy,
+);
 
 void main() {
+  test('escaped punctuation loads directly and from 1.0 snapshots', () {
+    for (final c in '- #:_!%,;a'.split('')) {
+      final ops = [_map, _replace('\\$c', 'B')];
+      final t = _model(ops);
+      final old = jsonDecode(t.toJson()) as Map<String, dynamic>;
+      old['version'] = '1.0';
+      final restored = TokenizerJsonLoader.fromJsonString(jsonEncode(old));
+      final input = 'A${c}A';
+      for (final tokenizer in [t, restored]) {
+        expect(tokenizer.encode(input).ids, [0, 1, 0]);
+      }
+      final hf = _model(ops, mode: HfCompatibilityMode.huggingFace);
+      expect(hf.normalizer.normalize(input), c == 'a' ? 'AaA' : 'ABA');
+    }
+  });
+
+  test('HF regex preserves escaped backslashes, ranges and bell', () {
+    final t = _model([
+      _replace(r'\\-', 'Y'),
+      _replace(r'[A-C\-]', 'X'),
+      _replace(r'\a', 'Z'),
+    ], mode: HfCompatibilityMode.huggingFace);
+    expect(t.normalizer.normalize('BC-\\-\x07'), 'XXXYZ');
+  });
+
+  test('HF word, digit and escaped character classes are Unicode aware', () {
+    for (final (pattern, input, expected) in [
+      (r'\w+', '한́_١!', 'B!'),
+      (r'[\w.]', '한. A', 'BB B'),
+      (r'\W', '한 ١', '한B١'),
+      (r'\d', '한١９', '한BB'),
+      (r'\D', '한١９', 'B١９'),
+      (r'[\^$]', r'A^$B', 'ABBB'),
+      (r'\\w', r'\w한', 'B한'),
+      (r'^', 'A\nB\n', 'BA\nBB\n'),
+      (r'$', 'A\nB\n', 'AB\nBB\nB'),
+      (r'^', 'A\rB\u2028C', 'BA\rB\u2028C'),
+      (r'A*', 'AB', 'BBB'),
+      (r'A?', 'AA', 'BB'),
+    ]) {
+      final t = _model([
+        _replace(pattern, 'B'),
+      ], mode: HfCompatibilityMode.huggingFace);
+      for (final tokenizer in [
+        t,
+        TokenizerJsonLoader.fromJsonString(t.toJson()),
+      ]) {
+        expect(
+          tokenizer.normalizer.normalize(input),
+          expected,
+          reason: pattern,
+        );
+        final (text, spans) = tokenizer.normalizer.normalizeWithAlignment(
+          input,
+        );
+        expect(text, expected, reason: pattern);
+        expect(spans.length, text.runes.length, reason: pattern);
+      }
+    }
+  });
+
   // Independent goldens for the surviving rune indices in issue #78.
   const inputs = ['AA', '🫠AA', 'BAAB', 'A🫠A', 'A', ''];
   const survivors = <String, List<List<int>>>{
@@ -161,11 +227,33 @@ void main() {
     [(0, 1), (2, 3), (2, 3), (2, 3), (3, 4)],
   );
   check(
-    'a regex dot consumes a complete supplementary rune',
+    'an HF regex dot consumes a complete supplementary rune',
     [_map, _replace('^.', 'B')],
     '🫠A',
     'BA',
     [(0, 1), (1, 2)],
+    mode: HfCompatibilityMode.huggingFace,
+  );
+  check(
+    'dartDefault dot consumes one UTF-16 unit per match',
+    [_map, _replace('.', 'B')],
+    '🫠A',
+    'BBB',
+    [(0, 1), (0, 1), (1, 2)],
+  );
+  check(
+    'dartDefault keeps the unmatched half of a supplementary rune',
+    [_map, _replace('^.', 'B')],
+    '🫠A',
+    'B\udee0A',
+    [(0, 1), (0, 1), (1, 2)],
+  );
+  check(
+    'dartDefault insertion between surrogate halves preserves both spans',
+    [_map, _replace('A?', 'B')],
+    '🫠A',
+    'B\ud83eB\udee0BB',
+    [(0, 0), (0, 1), (0, 1), (0, 1), (1, 2), (1, 2)],
   );
   check(
     'prepend anchors after deletion',
@@ -263,6 +351,86 @@ void main() {
     expect(e.ids, [2, 4, 1]);
     expect(e.offsets, [(1, 2), (2, 5), (6, 7)]);
   });
+  const first = {
+    'type': 'Metaspace',
+    'replacement': '▁',
+    'prepend_scheme': 'first',
+    'split': true,
+  };
+  test('Metaspace first survives raw splits, snapshots and workers', () async {
+    final t = _model(
+      [_replace('^A')],
+      pre: {
+        'type': 'Sequence',
+        'pretokenizers': [
+          {'type': 'WhitespaceSplit'},
+          first,
+        ],
+      },
+      added: true,
+      mode: HfCompatibilityMode.huggingFace,
+    );
+    const cases = {
+      'AB': [1],
+      '<X>B': [4, 1],
+      'B B': [3, 1, 1],
+      ' B': [1],
+      'B▁B': [3, 1, 3, 1],
+      '▁B': [3, 1],
+      'B<X>B': [3, 1, 4, 1],
+      'B  B': [3, 1, 1],
+      '<X>AB': [4, 1],
+    };
+    final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
+    expect(t.encode('B▁B').wordIds, [0, 0, 1, 1]);
+    for (final model in [t, restored]) {
+      final batch = await model.encodeBatchParallel(
+        cases.keys.toList(),
+        numWorkers: 2,
+      );
+      for (final (i, text) in cases.keys.indexed) {
+        expect(batch[i].ids, cases[text], reason: text);
+        expect(model.encode(text).ids, cases[text], reason: text);
+      }
+    }
+  });
+
+  test('Metaspace first uses HF origins independently of returned offsets', () {
+    for (final policy in OffsetPolicy.values) {
+      final t = _model(
+        [_map],
+        pre: first,
+        mode: HfCompatibilityMode.huggingFace,
+        policy: policy,
+      );
+      final e = t.encode('\x01B');
+      expect(e.ids, [3, 1]);
+      final span = policy == OffsetPolicy.original ? (1, 2) : (0, 1);
+      expect(e.offsets, [span, span]);
+    }
+  });
+
+  test(
+    'Metaspace first follows an expansion across normalized token splits',
+    () {
+      final t = HuggingFaceTokenizerLoader.fromMap({
+        'normalizer': _replace('A', 'XB'),
+        'pre_tokenizer': first,
+        'added_tokens': [
+          {'id': 3, 'content': 'X', 'normalized': true},
+        ],
+        'model': {
+          'type': 'BPE',
+          'unk_token': '<unk>',
+          'vocab': {'<unk>': 0, 'B': 1, '▁': 2, 'X': 3},
+          'merges': <String>[],
+        },
+      }, compatibilityMode: HfCompatibilityMode.huggingFace);
+      expect(t.encode('A').ids, [3, 2, 1]);
+      expect(t.encode('XB').ids, [3, 1]);
+    },
+  );
+
   test('Metaspace prefix inherits the first surviving rune of each word', () {
     final t = _model(
       [_map, _replace('A')],

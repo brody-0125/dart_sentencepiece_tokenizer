@@ -405,6 +405,13 @@ class SentencePieceTokenizer {
     return _applyPostProcessing(builder.build());
   }
 
+  int _roundedPaddingTarget(int target) {
+    final multiple = _paddingConfig!.padToMultipleOf;
+    if (multiple == null || multiple <= 0) return target;
+    final remainder = target % multiple;
+    return remainder == 0 ? target : target + multiple - remainder;
+  }
+
   Encoding _applyPostProcessing(
     Encoding encoding, {
     bool applyTruncation = true,
@@ -427,27 +434,23 @@ class SentencePieceTokenizer {
           _paddingConfig!.padTokenId ?? (vocab.padId >= 0 ? vocab.padId : 0);
       final padToken = _paddingConfig!.padToken ?? vocab.padPiece;
 
-      if (_paddingConfig!.length != null) {
-        result = result.withPadding(
-          targetLength: _paddingConfig!.length!,
-          padTokenId: padTokenId,
-          padToken: padToken,
-          padOnRight: padOnRight,
-          padTypeId: _paddingConfig!.padTypeId,
-          padSequenceId: padSequenceId,
-        );
-      }
-
-      if (_paddingConfig!.padToMultipleOf != null) {
-        result = result.withPaddingToMultipleOf(
-          multiple: _paddingConfig!.padToMultipleOf!,
-          padTokenId: padTokenId,
-          padToken: padToken,
-          padOnRight: padOnRight,
-          padTypeId: _paddingConfig!.padTypeId,
-          padSequenceId: padSequenceId,
-        );
-      }
+      // HF rounds the requested target, even when the input is longer.
+      // Keep the historical Dart single-encode rule of rounding the larger
+      // of the fixed target and actual length.
+      final fixed = _paddingConfig!.length;
+      final target =
+          fixed == null ||
+              (!_normalizer.matchNormalizedTokens && result.length > fixed)
+          ? result.length
+          : fixed;
+      result = result.withPadding(
+        targetLength: _roundedPaddingTarget(target),
+        padTokenId: padTokenId,
+        padToken: padToken,
+        padOnRight: padOnRight,
+        padTypeId: _paddingConfig!.padTypeId,
+        padSequenceId: padSequenceId,
+      );
     }
 
     return result;
@@ -478,13 +481,7 @@ class SentencePieceTokenizer {
             .reduce((a, b) => a > b ? a : b);
       }
 
-      if (_paddingConfig!.padToMultipleOf != null) {
-        final multiple = _paddingConfig!.padToMultipleOf!;
-        final remainder = targetLength % multiple;
-        if (remainder != 0) {
-          targetLength += multiple - remainder;
-        }
-      }
+      targetLength = _roundedPaddingTarget(targetLength);
 
       results = results
           .map(
@@ -1147,16 +1144,17 @@ class SentencePieceTokenizer {
   List<_TokenizedPiece> _splitAddedTokens(
     String text,
     _AddedPatterns patterns,
-    List<(int, int)?>? source,
-  ) {
+    List<(int, int)?>? source, {
+    int prefixEnd = 0,
+  }) {
     late final chars = text.runes.toList();
     final matches = patterns.all.isEmpty
         ? const <_AddedTokenMatch>[]
         : _findAddedTokenMatches(chars, patterns, probeRaw: source == null);
     if (matches.isEmpty) {
       return source == null
-          ? _normalizeSegment(text)
-          : _encodeNormalized(text, source);
+          ? _normalizeSegment(text, atStart: true)
+          : _encodeNormalized(text, source, prefixEnd);
     }
     final result = <_TokenizedPiece>[];
     var cursor = 0;
@@ -1166,8 +1164,12 @@ class SentencePieceTokenizer {
       if (cursor >= end) return;
       final part = String.fromCharCodes(chars, cursor, end);
       final pieces = source == null
-          ? _normalizeSegment(part)
-          : _encodeNormalized(part, source.sublist(cursor, end));
+          ? _normalizeSegment(part, atStart: cursor == 0)
+          : _encodeNormalized(
+              part,
+              source.sublist(cursor, end),
+              prefixEnd - cursor,
+            );
       result.addAll(
         _shiftTokenOffsets(
           pieces,
@@ -1218,8 +1220,9 @@ class SentencePieceTokenizer {
   List<_TokenizedPiece> _encodeNormalized(
     String normalized,
     List<(int, int)?> source,
+    int prefixEnd,
   ) {
-    final chunks = _buildPipelineChunks(normalized, source);
+    final chunks = _buildPipelineChunks(normalized, source, prefixEnd);
     final result = <_TokenizedPiece>[];
 
     for (final chunk in chunks) {
@@ -1310,13 +1313,71 @@ class SentencePieceTokenizer {
     ];
   }
 
+  // HF selects non-overlapping leftmost-longest literals before applying
+  // single_word and whitespace flags. Rejected matches remain in the gap
+  // for the model. They cannot be retried as shorter added tokens.
+  List<_AddedTokenMatch> _findHfAddedTokenMatches(
+    List<int> chars,
+    _AddedPatterns patterns,
+  ) {
+    final matches = <_AddedTokenMatch>[];
+    var cursor = 0;
+    while (cursor < chars.length) {
+      SpAddedToken? best;
+      var width = 0;
+      for (final (token, literal) in patterns.candidates(chars[cursor])) {
+        if (literal.length > width && _startsWith(chars, cursor, literal)) {
+          width = literal.length;
+          best = token;
+        }
+      }
+      if (best == null) {
+        cursor++;
+        continue;
+      }
+      final contentStart = cursor;
+      cursor += width;
+      if (best.singleWord &&
+          ((contentStart > 0 && _isWordRune(chars[contentStart - 1])) ||
+              (cursor < chars.length && _isWordRune(chars[cursor])))) {
+        continue;
+      }
+      final previousEnd = matches.isEmpty ? 0 : matches.last.end;
+      var start = contentStart;
+      var end = cursor;
+      if (best.lstrip) {
+        while (start > previousEnd && _isWhitespaceRune(chars[start - 1])) {
+          start--;
+        }
+      }
+      if (best.rstrip) {
+        while (end < chars.length && _isWhitespaceRune(chars[end])) {
+          end++;
+        }
+      }
+      matches.add(
+        _AddedTokenMatch(
+          contentStart: contentStart,
+          contentEnd: cursor,
+          start: start,
+          end: end,
+          token: best,
+        ),
+      );
+      cursor = end;
+    }
+    return matches;
+  }
+
   List<_AddedTokenMatch> _findAddedTokenMatches(
     List<int> chars,
     _AddedPatterns patterns, {
     required bool probeRaw,
   }) {
+    if (_normalizer.matchNormalizedTokens) {
+      return _findHfAddedTokenMatches(chars, patterns);
+    }
     final matches = <_AddedTokenMatch>[];
-    final ordered = _normalizer.matchNormalizedTokens;
     var whitespaceEnd = 0;
     var cursor = 0;
     while (cursor < chars.length) {
@@ -1345,10 +1406,9 @@ class SentencePieceTokenizer {
             end++;
           }
         }
-        final wordEnd = ordered ? contentEnd : end;
         if (token.singleWord &&
             ((contentStart > 0 && _isWordRune(chars[contentStart - 1])) ||
-                (wordEnd < chars.length && _isWordRune(chars[wordEnd])))) {
+                (end < chars.length && _isWordRune(chars[end])))) {
           continue;
         }
         final candidate = _AddedTokenMatch(
@@ -1434,7 +1494,10 @@ class SentencePieceTokenizer {
         rune > 0x7F && !_isWhitespaceRune(rune);
   }
 
-  List<_TokenizedPiece> _normalizeSegment(String original) {
+  List<_TokenizedPiece> _normalizeSegment(
+    String original, {
+    required bool atStart,
+  }) {
     final spec = _preTokenizer;
     final ordered = _normalizer.usesOrderedPipeline;
     final native =
@@ -1453,15 +1516,29 @@ class SentencePieceTokenizer {
         normalized.runes.toList(),
       );
     }
+    // A raw added token starts a new segment, but never a new input.
+    // For normalized splits several runes may share the first source offset.
+    final prefixEnd =
+        atStart &&
+            spec?.prefixFirstOnly == true &&
+            _normalizer.matchNormalizedTokens
+        ? _normalizer.hfPrefixLength(original, source)
+        : 0;
     if (_normalizedPatterns.all.isNotEmpty) {
-      return _splitAddedTokens(normalized, _normalizedPatterns, source);
+      return _splitAddedTokens(
+        normalized,
+        _normalizedPatterns,
+        source,
+        prefixEnd: prefixEnd,
+      );
     }
-    return _encodeNormalized(normalized, source);
+    return _encodeNormalized(normalized, source, prefixEnd);
   }
 
   List<_PipelineChunk> _buildPipelineChunks(
     String normalized,
     List<(int, int)?> source,
+    int prefixEnd,
   ) {
     final spec = _preTokenizer;
     final ordered = _normalizer.usesOrderedPipeline;
@@ -1473,6 +1550,93 @@ class SentencePieceTokenizer {
     }
 
     final chunks = <_PipelineChunk>[];
+    final hf = _normalizer.matchNormalizedTokens;
+    final hfFirst = hf && spec.prefixFirstOnly;
+    void appendMetaspace(
+      List<int> chars,
+      List<(int, int)?> source, {
+      required bool atStart,
+    }) {
+      final replacement = spec.replacement.runes.toList();
+      final transformedChars = <int>[];
+      final transformedAlignment = <(int, int)?>[];
+      for (var i = 0; i < chars.length; i++) {
+        // Hugging Face's Metaspace replaces only U+0020 (`normalized.replace(
+        // ' ', replacement)`). Tabs, newlines and NBSP stay literal characters
+        // for the vocabulary / byte fallback; anything the normalizer maps to a
+        // space (a Precompiled charsmap, a Replace) is a space by now.
+        if (chars[i] == 0x20) {
+          transformedChars.addAll(replacement);
+          transformedAlignment.addAll(
+            List<(int, int)?>.filled(replacement.length, source[i]),
+          );
+        } else {
+          transformedChars.add(chars[i]);
+          transformedAlignment.add(source[i]);
+        }
+      }
+      if (spec.addPrefixSpace &&
+          (!hfFirst || atStart) &&
+          transformedChars.isNotEmpty &&
+          !_startsWith(transformedChars, 0, replacement)) {
+        transformedChars.insertAll(0, replacement);
+        transformedAlignment.insertAll(
+          0,
+          List<(int, int)?>.filled(
+            replacement.length,
+            ordered ? transformedAlignment.first : null,
+          ),
+        );
+      }
+
+      if (!spec.split) {
+        chunks.add(
+          _PipelineChunk(
+            text: String.fromCharCodes(transformedChars),
+            alignment: transformedAlignment,
+            wordId: chunks.length,
+            leadingMarkerLength: _startsWith(transformedChars, 0, replacement)
+                ? replacement.length
+                : 0,
+            includeLeadingMarker: true,
+          ),
+        );
+      } else {
+        var start = 0;
+        while (start < transformedChars.length) {
+          var markerStart = start;
+          if (_startsWith(transformedChars, markerStart, replacement)) {
+            markerStart += replacement.length;
+          }
+          var end = markerStart;
+          while (end < transformedChars.length &&
+              !_startsWith(transformedChars, end, replacement)) {
+            end++;
+          }
+          // A marker with nothing after it (a run of spaces, a trailing space)
+          // is a chunk of its own, as in Hugging Face's `MergedWithNext` split.
+          if (end > markerStart || markerStart != start) {
+            final chunkStart = markerStart == start
+                ? start
+                : markerStart - replacement.length;
+            final chunkChars = transformedChars.sublist(chunkStart, end);
+            chunks.add(
+              _PipelineChunk(
+                text: String.fromCharCodes(chunkChars),
+                alignment: transformedAlignment.sublist(chunkStart, end),
+                wordId: chunks.length,
+                leadingMarkerLength: markerStart == start
+                    ? 0
+                    : replacement.length,
+                includeLeadingMarker: true,
+              ),
+            );
+          }
+          start = end;
+        }
+      }
+    }
+
     if (spec.whitespaceSplit) {
       final startsWithWhitespace =
           chars.isNotEmpty && _isWhitespaceRune(chars.first);
@@ -1489,6 +1653,16 @@ class SentencePieceTokenizer {
           wordChars.add(chars[i]);
           wordAlignment.add(source[i]);
           i++;
+        }
+        if (hf && spec.useMetaspace) {
+          // Apply both operations in order. A literal marker in a word
+          // participates in splitting even if prefixing is disabled.
+          appendMetaspace(
+            wordChars,
+            wordAlignment,
+            atStart: i - wordChars.length < prefixEnd,
+          );
+          continue;
         }
         final wordStart = wordAlignment.first;
         if (spec.useMetaspace &&
@@ -1522,85 +1696,7 @@ class SentencePieceTokenizer {
         wordIndex++;
       }
     } else if (spec.useMetaspace) {
-      final replacement = spec.replacement.runes.toList();
-      final transformedChars = <int>[];
-      final transformedAlignment = <(int, int)?>[];
-      for (var i = 0; i < chars.length; i++) {
-        // Hugging Face's Metaspace replaces only U+0020 (`normalized.replace(
-        // ' ', replacement)`). Tabs, newlines and NBSP stay literal characters
-        // for the vocabulary / byte fallback; anything the normalizer maps to a
-        // space (a Precompiled charsmap, a Replace) is a space by now.
-        if (chars[i] == 0x20) {
-          transformedChars.addAll(replacement);
-          transformedAlignment.addAll(
-            List<(int, int)?>.filled(replacement.length, source[i]),
-          );
-        } else {
-          transformedChars.add(chars[i]);
-          transformedAlignment.add(source[i]);
-        }
-      }
-      if (spec.addPrefixSpace &&
-          transformedChars.isNotEmpty &&
-          !_startsWith(transformedChars, 0, replacement)) {
-        transformedChars.insertAll(0, replacement);
-        transformedAlignment.insertAll(
-          0,
-          List<(int, int)?>.filled(
-            replacement.length,
-            ordered ? transformedAlignment.first : null,
-          ),
-        );
-      }
-
-      if (!spec.split) {
-        chunks.add(
-          _PipelineChunk(
-            text: String.fromCharCodes(transformedChars),
-            alignment: transformedAlignment,
-            wordId: 0,
-            leadingMarkerLength: _startsWith(transformedChars, 0, replacement)
-                ? replacement.length
-                : 0,
-            includeLeadingMarker: true,
-          ),
-        );
-      } else {
-        var start = 0;
-        var wordIndex = 0;
-        while (start < transformedChars.length) {
-          var markerStart = start;
-          if (_startsWith(transformedChars, markerStart, replacement)) {
-            markerStart += replacement.length;
-          }
-          var end = markerStart;
-          while (end < transformedChars.length &&
-              !_startsWith(transformedChars, end, replacement)) {
-            end++;
-          }
-          // A marker with nothing after it (a run of spaces, a trailing space)
-          // is a chunk of its own, as in Hugging Face's `MergedWithNext` split.
-          if (end > markerStart || markerStart != start) {
-            final chunkStart = markerStart == start
-                ? start
-                : markerStart - replacement.length;
-            final chunkChars = transformedChars.sublist(chunkStart, end);
-            chunks.add(
-              _PipelineChunk(
-                text: String.fromCharCodes(chunkChars),
-                alignment: transformedAlignment.sublist(chunkStart, end),
-                wordId: wordIndex,
-                leadingMarkerLength: markerStart == start
-                    ? 0
-                    : replacement.length,
-                includeLeadingMarker: true,
-              ),
-            );
-            wordIndex++;
-          }
-          start = end;
-        }
-      }
+      appendMetaspace(chars, source, atStart: prefixEnd > 0);
     } else {
       // A pre-tokenizer that neither splits on whitespace nor applies metaspace
       // still ran and produced one piece covering the whole input, so that
@@ -1874,6 +1970,7 @@ class _SerializableModelData {
   final bool preTokenizerWhitespaceSplit;
   final bool preTokenizerUseMetaspace;
   final bool preTokenizerAddPrefixSpace;
+  final bool preTokenizerPrefixFirstOnly;
   final String preTokenizerReplacement;
   final bool preTokenizerSplit;
 
@@ -1911,6 +2008,7 @@ class _SerializableModelData {
     this.preTokenizerWhitespaceSplit = false,
     this.preTokenizerUseMetaspace = true,
     this.preTokenizerAddPrefixSpace = true,
+    this.preTokenizerPrefixFirstOnly = false,
     this.preTokenizerReplacement = kSpaceSymbol,
     this.preTokenizerSplit = true,
   });
@@ -1978,6 +2076,8 @@ class _SerializableModelData {
       preTokenizerUseMetaspace: tokenizer.preTokenizer?.useMetaspace ?? true,
       preTokenizerAddPrefixSpace:
           tokenizer.preTokenizer?.addPrefixSpace ?? true,
+      preTokenizerPrefixFirstOnly:
+          tokenizer.preTokenizer?.prefixFirstOnly ?? false,
       preTokenizerReplacement:
           tokenizer.preTokenizer?.replacement ?? kSpaceSymbol,
       preTokenizerSplit: tokenizer.preTokenizer?.split ?? true,
@@ -2052,6 +2152,7 @@ class _SerializableModelData {
               whitespaceSplit: preTokenizerWhitespaceSplit,
               useMetaspace: preTokenizerUseMetaspace,
               addPrefixSpace: preTokenizerAddPrefixSpace,
+              prefixFirstOnly: preTokenizerPrefixFirstOnly,
               replacement: preTokenizerReplacement,
               split: preTokenizerSplit,
             )

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../hf_template.dart';
 import '../model/model_proto.dart';
+import '../normalizer/hf_regex.dart';
 import '../normalizer/precompiled_charsmap.dart';
 import '../sentencepiece_tokenizer.dart';
 
@@ -601,7 +602,7 @@ class HuggingFaceTokenizerLoader {
           final raw = _parseReplacePattern(normalizer['pattern']);
           final pattern = mode == HfCompatibilityMode.dartDefault
               ? raw
-              : _hfRegex(raw);
+              : translateHfRegex(raw);
           final replacement = normalizer['content'];
           if (replacement is! String) {
             throw const FormatException(
@@ -609,7 +610,7 @@ class HuggingFaceTokenizerLoader {
             );
           }
           try {
-            RegExp(pattern, unicode: true);
+            compileReplacePattern(pattern, mode);
           } on FormatException catch (error) {
             throw FormatException('Invalid Replace normalizer pattern: $error');
           }
@@ -667,36 +668,6 @@ class HuggingFaceTokenizerLoader {
     } on FormatException catch (error) {
       throw FormatException('Invalid Precompiled charsmap base64: $error');
     }
-  }
-
-  // The HF regex wildcard excludes only LF. Dart also excludes CR and
-  // Unicode line separators. Use Unicode whitespace even inside classes.
-  // Read escape pairs atomically so a literal backslash stays literal.
-  static String _hfRegex(String pattern) {
-    if (!pattern.contains('.') && !pattern.contains('\\')) return pattern;
-    var inClass = false;
-    final result = StringBuffer();
-    for (var i = 0; i < pattern.length; i++) {
-      final c = pattern[i];
-      if (c == '\\' && i + 1 < pattern.length) {
-        final escaped = pattern[++i];
-        switch (escaped) {
-          case 's':
-            result.write(r'\p{White_Space}');
-          case 'S':
-            result.write(r'\P{White_Space}');
-          default:
-            result
-              ..write(c)
-              ..write(escaped);
-        }
-        continue;
-      }
-      if (c == '[') inClass = true;
-      if (c == ']') inClass = false;
-      result.write(c == '.' && !inClass ? r'[^\n]' : c);
-    }
-    return result.toString();
   }
 
   static String _parseReplacePattern(Object? rawPattern) {
@@ -783,6 +754,7 @@ class HuggingFaceTokenizerLoader {
           whitespaceSplit: whitespaceSplit,
           useMetaspace: true,
           addPrefixSpace: metaspace.addPrefixSpace,
+          prefixFirstOnly: metaspace.prefixFirstOnly,
           replacement: metaspace.replacement,
           split: metaspace.split,
         );
@@ -844,6 +816,7 @@ class HuggingFaceTokenizerLoader {
 
     return PreTokenizerSpec(
       addPrefixSpace: addPrefixSpace,
+      prefixFirstOnly: scheme == 'first',
       replacement: replacement,
       split: data['split'] as bool? ?? true,
     );

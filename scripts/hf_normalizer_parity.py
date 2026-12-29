@@ -37,9 +37,9 @@ def cases(pre):
         [pre, replace("(?=B)", "A")], [pre, replace("$", "B")],
         [pre, replace("^A"), prepend], [prepend, pre, replace("B"), replace("🫠", "BA")],
         [replace("A", "ＡＢ"), pre, replace("B🫠", "A"), pre],
-        [pre, replace("^.", "B")],
     ]:
         yield tiny("edits", ops, texts)
+    yield tiny("dot", [pre, replace("^.", "B")], texts)
     yield tiny("standalone", [replace("A"), replace("B", "AA")], texts)
     unicode_texts = ["ＡＢ🫠", "e\u0301B", "ﬃA", "ＢＡＡＢ", "A\x01B",
                      "B㍍A", "🫠①Ａ", "Ａe\u0301ﬃB", "🫠\u00a0B", "A\tB", "㍿Ａ"]
@@ -176,6 +176,15 @@ def main():
     # Validate the Dart default against 1.4.4 identity goldens, keeping
     # the Python differences visible in the raw report.
     def expected_difference(row):
+        if row["group"] == "dot" and mode == "dartDefault":
+            # 1.4.4 RegExp consumes precisely the first UTF-16 code unit.
+            text = row["text"]
+            raw = text.encode("utf-16-le")
+            normalized = ("B" + raw[2:].decode("utf-16-le", "surrogatepass")) if raw else ""
+            offsets = [[i, i + 1] for i in range(len(text))]
+            if text.startswith("🫠"):
+                offsets.insert(0, [0, 1])
+            return row["dart"] == [normalized, [MODEL["vocab"].get(c, 3) for c in normalized], offsets]
         if row["group"] == "standalone" and mode == "dartDefault":
             text = row["text"]
             return row["dart"] == [text, [MODEL["vocab"][c] for c in text],
@@ -183,8 +192,8 @@ def main():
         return row["group"] == "nllb" and known.get(row["text"]) == row["dart"]
 
     if mode == "dartDefault" and any(not expected_difference(r) for r in rows
-                                     if r["group"] == "standalone"):
-        raise SystemExit("Default standalone behavior changed")
+                                     if r["group"] in ("standalone", "dot")):
+        raise SystemExit("Default standalone or code-unit behavior changed")
     unexpected = [r for r in errors if not expected_difference(r)]
     if unexpected:
         raise SystemExit(f"{len(unexpected)} unexpected differences")

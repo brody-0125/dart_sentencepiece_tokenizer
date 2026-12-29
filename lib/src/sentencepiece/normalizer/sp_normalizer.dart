@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../trie.dart';
 import '../model/model_proto.dart';
+import 'hf_regex.dart';
 import 'precompiled_charsmap.dart';
 
 /// SentencePiece whitespace replacement character.
@@ -180,8 +181,9 @@ class SpNormalizer {
   // keeps normalize() and added-token probes on a text-only path.
   (String, List<(int, int)?>?) _normalizeOrdered(
     String text,
-    List<(int, int)?>? spans,
-  ) {
+    List<(int, int)?>? spans, {
+    bool forceHfOffsets = false,
+  }) {
     for (var i = 0; i < operations.length && text.isNotEmpty; i++) {
       final op = operations[i];
       switch (op.type) {
@@ -204,7 +206,8 @@ class SpNormalizer {
               text,
               alignment: output,
               source: spans,
-              referenceOffsets: offsetPolicy == OffsetPolicy.huggingFace,
+              referenceOffsets:
+                  forceHfOffsets || offsetPolicy == OffsetPolicy.huggingFace,
             );
           }
           spans = output;
@@ -222,8 +225,11 @@ class SpNormalizer {
               'Replace normalizer is missing pattern or replacement',
             );
           }
-          final regex = _patterns[i] ??= RegExp(pattern, unicode: true);
-          if (spans == null) {
+          final regex = _patterns[i] ??= compileReplacePattern(
+            pattern,
+            compatibilityMode,
+          );
+          if (spans == null && !matchNormalizedTokens) {
             text = text.replaceAll(regex, replacement);
           } else {
             (text, spans) = _replace(text, spans, regex, replacement);
@@ -237,20 +243,33 @@ class SpNormalizer {
     return (text, spans);
   }
 
-  (String, List<(int, int)?>) _replace(
+  (String, List<(int, int)?>?) _replace(
     String text,
-    List<(int, int)?> spans,
+    List<(int, int)?>? spans,
     RegExp regex,
     String replacement,
   ) {
+    if (!regex.isUnicode && spans != null && text.length != spans.length) {
+      return _replaceCodeUnits(text, spans, regex, replacement);
+    }
     // RegExp reports UTF-16 indices. Walk forward once, even for adjacent
     // matches and zero-width insertions around supplementary characters.
-    final runes = text.runes.iterator;
+    late final runes = text.runes.iterator;
     var unit = 0;
     var cursor = 0;
-    final output = <(int, int)?>[];
-    final count = replacement.runes.length;
+    var previousEnd = -1;
+    late final output = <(int, int)?>[];
+    late final count = replacement.runes.length;
     final result = text.replaceAllMapped(regex, (match) {
+      // Oniguruma suppresses an empty match immediately after a nonempty
+      // match. Keep text-only normalization and source projection in sync.
+      if (regex.isUnicode &&
+          match.start == previousEnd &&
+          match.start == match.end) {
+        return '';
+      }
+      previousEnd = match.end;
+      if (spans == null) return replacement;
       while (unit < match.end) {
         runes.moveNext();
         if (unit < match.start) output.add(spans[cursor]);
@@ -265,11 +284,80 @@ class SpNormalizer {
       }
       return replacement;
     });
+    if (spans == null) return (result, null);
     if (cursor == 0 && output.isEmpty) return (text, spans);
     while (cursor < spans.length) {
       output.add(spans[cursor++]);
     }
     return (result, output);
+  }
+
+  // A Dart code-unit match can split a surrogate pair, including when a
+  // zero-width match inserts text between its halves. Preserve the original
+  // String.replaceAll result. Both units point back to the same input rune.
+  (String, List<(int, int)?>) _replaceCodeUnits(
+    String text,
+    List<(int, int)?> spans,
+    RegExp regex,
+    String replacement,
+  ) {
+    final units = <(int, int)?>[];
+    for (final (i, rune) in text.runes.indexed) {
+      units.add(spans[i]);
+      if (rune > 0xffff) units.add(spans[i]);
+    }
+    final output = <(int, int)?>[];
+    var cursor = 0;
+    final result = text.replaceAllMapped(regex, (match) {
+      while (cursor < match.start) {
+        output.add(units[cursor++]);
+      }
+      cursor = match.end;
+      final anchor = cursor == 0 ? (0, 0) : units[cursor - 1];
+      for (var i = 0; i < replacement.length; i++) {
+        output.add(anchor);
+      }
+      return replacement;
+    });
+    if (cursor == 0 && output.isEmpty) return (text, spans);
+    while (cursor < units.length) {
+      output.add(units[cursor++]);
+    }
+    // Compact in place, including pairs reunited by a later deletion.
+    var unit = 0;
+    var count = 0;
+    for (final rune in result.runes) {
+      final first = output[unit++];
+      if (rune <= 0xffff) {
+        output[count++] = first;
+      } else {
+        final last = output[unit++];
+        output[count++] = first == null || last == null
+            ? first ?? last
+            : (first.$1, last.$2);
+      }
+    }
+    output.length = count;
+    return (result, output);
+  }
+
+  /// Number of leading normalized runes anchored to source offset zero.
+  /// Metaspace 'first' depends on HF's projection, even when the caller
+  /// requests original offsets. Only that combination with a Precompiled
+  /// step needs a separate projection.
+  int hfPrefixLength(String input, List<(int, int)?> source) {
+    if (source.isEmpty) return 0;
+    if (offsetPolicy != OffsetPolicy.huggingFace &&
+        _compiledOperations.isNotEmpty) {
+      source = _normalizeOrdered(input, [
+        for (final (i, _) in input.runes.indexed) (i, i + 1),
+      ], forceHfOffsets: true).$2!;
+    }
+    var end = 0;
+    while (end < source.length && source[end]?.$1 == 0) {
+      end++;
+    }
+    return end;
   }
 
   /// Backward-compatible Unigram entry point for [normalizeWithAlignment].
