@@ -181,6 +181,52 @@ void main() {
         expect(e.ids, [1, 0]);
         expect(e.offsets, [(0, 1), (1, 3)]);
       });
+      test('HF whitespace in splitting and stripped added tokens', () {
+        final t = load({
+          ..._bpe(),
+          'pre_tokenizer': {'type': 'WhitespaceSplit'},
+        });
+        expect(t.encode('A\u0085B').ids, [1, 4]);
+        expect(t.encode('A\ufeffB').ids, [1, 3, 4]);
+        final added = load({
+          ..._bpe(),
+          'added_tokens': [
+            {
+              'id': 6,
+              'content': '<mask>',
+              'lstrip': true,
+              'rstrip': true,
+              'normalized': false,
+              'special': true,
+            },
+          ],
+        });
+        expect(added.encode('\u0085<mask>\u0085').offsets, [(0, 8)]);
+        expect(added.encode('\ufeff<mask>').offsets.last, (1, 7));
+      });
+      test('HF regex classes, complements, escapes and literal strings', () {
+        for (final (kind, pattern, input, expected) in [
+          ('Regex', r'\s+', '\u0085 \ufeff', 'A\ufeff'),
+          ('Regex', r'[\s]', '\u0085\ufeff', 'A\ufeff'),
+          ('Regex', r'[^\s]', '\u0085\ufeff', '\u0085A'),
+          ('Regex', r'\S', '\u0085\ufeff', '\u0085A'),
+          ('Regex', r'[\S]', '\u0085\ufeff', '\u0085A'),
+          ('Regex', r'\\s', r'\s ', 'A '),
+          ('String', r'\s', r'\s ', 'A '),
+        ]) {
+          final t = load({
+            ..._bpe(),
+            'normalizer': {
+              'type': 'Replace',
+              'pattern': {kind: pattern},
+              'content': 'A',
+            },
+          });
+          for (final m in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+            expect(m.normalizer.normalize(input), expected, reason: pattern);
+          }
+        }
+      });
       test('wildcard excludes only LF and respects literal dots', () {
         for (final pattern in [r'\.', '[.]', '.']) {
           final t = load({

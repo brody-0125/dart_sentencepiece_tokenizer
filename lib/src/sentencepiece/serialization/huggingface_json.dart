@@ -601,7 +601,7 @@ class HuggingFaceTokenizerLoader {
           final raw = _parseReplacePattern(normalizer['pattern']);
           final pattern = mode == HfCompatibilityMode.dartDefault
               ? raw
-              : _hfDots(raw);
+              : _hfRegex(raw);
           final replacement = normalizer['content'];
           if (replacement is! String) {
             throw const FormatException(
@@ -670,16 +670,26 @@ class HuggingFaceTokenizerLoader {
   }
 
   // The HF regex wildcard excludes only LF. Dart also excludes CR and
-  // Unicode line separators. Leave escapes and bracket classes untouched.
-  static String _hfDots(String pattern) {
-    if (!pattern.contains('.')) return pattern;
+  // Unicode line separators. Use Unicode whitespace even inside classes.
+  // Read escape pairs atomically so a literal backslash stays literal.
+  static String _hfRegex(String pattern) {
+    if (!pattern.contains('.') && !pattern.contains('\\')) return pattern;
     var inClass = false;
     final result = StringBuffer();
     for (var i = 0; i < pattern.length; i++) {
       final c = pattern[i];
       if (c == '\\' && i + 1 < pattern.length) {
-        result.write(c);
-        result.write(pattern[++i]);
+        final escaped = pattern[++i];
+        switch (escaped) {
+          case 's':
+            result.write(r'\p{White_Space}');
+          case 'S':
+            result.write(r'\P{White_Space}');
+          default:
+            result
+              ..write(c)
+              ..write(escaped);
+        }
         continue;
       }
       if (c == '[') inClass = true;

@@ -1661,8 +1661,10 @@ class SentencePieceTokenizer {
   }
 
   static final _whitespace = RegExp(r'^\s$');
+  static final _hfWhitespace = RegExp(r'^\p{White_Space}$', unicode: true);
   bool _isWhitespaceRune(int rune) =>
-      _whitespace.hasMatch(String.fromCharCode(rune));
+      (_normalizer.matchNormalizedTokens ? _hfWhitespace : _whitespace)
+          .hasMatch(String.fromCharCode(rune));
 
   bool _equivalentRune(int source, int normalized) {
     if (source == normalized) return true;

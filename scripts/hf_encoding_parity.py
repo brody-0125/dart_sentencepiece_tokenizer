@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,27 @@ def cases():
         yield "generated", x, None, None
 
 
+def boundary_cases():
+    """Additional V5 review inputs, disjoint from the original comparison."""
+    seen = {(x, y, a) for _, x, y, a in cases()}
+    parts=['\t','\r','\n','\r\n','\x01','\x7f','\x00','\u00ad','\ufeff','\x85','\u00a0','\u200b','\u200d','\u2028','\u2029','\u3000',' ','  ','⠀','▁','ᄀ','ᅡ','ᆨ','각','ㄱㅏ','한','가','A','Ab','ａ','a','z','e\u0301','\u0301','\u0327','ﬃ','㍍','♥️','🌍','🧑🏾‍💻','🇰🇷','<mask>','<s>','<pad>','</s>','<unk>','<extra_id_0>','<0x61>','<bos>','<eos>']
+    for first, second in itertools.product(parts, repeat=2):
+        key = (first + second, None, None)
+        if key not in seen:
+            seen.add(key)
+            yield "edges", *key
+    rng = random.Random(4339)
+
+    def generate():
+        return "".join(rng.choices(parts, k=rng.randint(2, 12)))
+
+    for i in range(500):
+        key = (generate(), generate() if i % 3 == 0 else None, [True, False, None][i % 3])
+        if key not in seen:
+            seen.add(key)
+            yield "random", *key
+
+
 def models(nllb):
     manifest = json.loads((ROOT / "test/fixtures/manifest.json").read_text())
     files = {f["env"]: f["sha256"] for m in manifest.values() for f in m["files"]
@@ -64,12 +86,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nllb", type=Path)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--boundaries", action="store_true", help="Run the separate Unicode boundary corpus")
     args, mode, policy = parse_options(parser, default="tokenizers0233")
     if tokenizers.__version__ != "0.23.3":
         raise SystemExit("Install tokenizers==0.23.3")
-    inputs = list(cases())
+    inputs = list(boundary_cases() if args.boundaries else cases())
     fixtures = list(models(args.nllb))
-    if len(inputs) != 1024 or len(fixtures) != 8:
+    if len(inputs) != (2912 if args.boundaries else 1024) or len(fixtures) != 8:
         raise SystemExit("Unexpected fixture or case count")
     with tempfile.TemporaryDirectory() as tmp:
         file = Path(tmp) / "cases.json"
