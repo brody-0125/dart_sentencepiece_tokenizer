@@ -364,12 +364,11 @@ match inherits the preceding rune or `(0, 0)` at the start. Prepend uses the
 first surviving rune. Precompiled maps align positionally and repeat the
 last input span on expansion. Native SentencePiece keeps its own boundaries.
 
-Reloading HF JSON now also applies standalone replacements and prepends that
-older loaders reduced to whitespace flags. Unicode regular expressions treat
-a supplementary character as one rune. These changes can alter IDs. In
-the legacy pipeline, the Llama pair (prepend `▁`, then replace spaces with
-`▁`) reuses leading whitespace. The Hugging Face pipeline executes both
-operations in order, even when the input starts with a space.
+When loading HF JSON, `dartDefault` keeps the 1.4.4 whitespace flags for
+pipelines without Precompiled. Standalone replacements and prepends run in
+order in `huggingFace` mode. For example, the default Llama prefix reuses a
+leading space. HF mode prepends a marker and replaces every space separately.
+Ordered regular expressions treat a supplementary character as one rune.
 
 #### Choosing HF encoding and offset behavior
 
@@ -442,7 +441,7 @@ missing templates or ordered operations, reload the original HF file.
 Install `tokenizers==0.23.3` and run `dart pub get`. Use the
 [NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json)
 for the Python checks. The default normalizer check permits the recorded
-legacy Hangul difference. The extended comparison requires both HF settings.
+Hangul and flag-only differences against exact default goldens. The extended comparison requires both HF settings.
 
 ```bash
 python scripts/hf_normalizer_parity.py tokenizer.json

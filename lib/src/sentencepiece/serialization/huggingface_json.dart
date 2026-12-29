@@ -646,24 +646,18 @@ class HuggingFaceTokenizerLoader {
 
     visit(data);
 
-    // The legacy SentencePiece prefix convention reuses leading whitespace.
-    // Running this exact pair literally would add an extra token to existing
-    // Llama encodings. Any additional edits require the ordered pipeline.
-    final legacyPrefix =
-        mode == HfCompatibilityMode.dartDefault &&
-        operations.length == 2 &&
-        operations.first.type == 'Prepend' &&
-        operations.first.replacement == '▁' &&
-        operations.last.type == 'Replace' &&
-        operations.last.pattern == ' ' &&
-        operations.last.replacement == '▁';
+    // Before 1.5, only a Precompiled step enabled the ordered pipeline.
+    // Preserve the flag-only interpretation for existing Dart callers.
+    final ordered =
+        mode == HfCompatibilityMode.huggingFace ||
+        operations.any((op) => op.type == 'Precompiled');
 
     return (
       addDummyPrefix: addDummyPrefix,
       escapeWhitespaces: escapeWhitespaces,
       provesLiteralSpacesAbsent: provesLiteralSpacesAbsent,
       removeExtraWhitespaces: removeExtraWhitespaces,
-      operations: legacyPrefix ? const [] : List.unmodifiable(operations),
+      operations: ordered ? List.unmodifiable(operations) : const [],
     );
   }
 

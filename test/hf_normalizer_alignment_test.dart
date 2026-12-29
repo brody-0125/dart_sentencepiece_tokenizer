@@ -25,21 +25,25 @@ _Op _replace(String pattern, [String content = '']) => {
   'content': content,
 };
 
-SentencePieceTokenizer _model(List<_Op> ops, {_Op? pre, bool added = false}) =>
-    HuggingFaceTokenizerLoader.fromMap({
-      'normalizer': {'type': 'Sequence', 'normalizers': ops},
-      'pre_tokenizer': pre,
-      if (added)
-        'added_tokens': [
-          {'id': 4, 'content': '<X>', 'normalized': false, 'special': true},
-        ],
-      'model': {
-        'type': 'BPE',
-        'unk_token': '<unk>',
-        'vocab': {'A': 0, 'B': 1, '🫠': 2, '<unk>': 3},
-        'merges': <String>[],
-      },
-    });
+SentencePieceTokenizer _model(
+  List<_Op> ops, {
+  _Op? pre,
+  bool added = false,
+  HfCompatibilityMode mode = HfCompatibilityMode.dartDefault,
+}) => HuggingFaceTokenizerLoader.fromMap({
+  'normalizer': {'type': 'Sequence', 'normalizers': ops},
+  'pre_tokenizer': pre,
+  if (added)
+    'added_tokens': [
+      {'id': 4, 'content': '<X>', 'normalized': false, 'special': true},
+    ],
+  'model': {
+    'type': 'BPE',
+    'unk_token': '<unk>',
+    'vocab': {'A': 0, 'B': 1, '🫠': 2, '<unk>': 3},
+    'merges': <String>[],
+  },
+}, compatibilityMode: mode);
 
 void main() {
   // Independent goldens for the surviving rune indices in issue #78.
@@ -124,10 +128,11 @@ void main() {
     List<_Op> ops,
     String input,
     String expected,
-    List<(int, int)> spans,
-  ) {
+    List<(int, int)> spans, {
+    HfCompatibilityMode mode = HfCompatibilityMode.dartDefault,
+  }) {
     test(name, () {
-      final t = _model(ops);
+      final t = _model(ops, mode: mode);
       for (final model in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
         final (text, alignment) = model.normalizer.normalizeWithAlignment(
           input,
@@ -216,7 +221,21 @@ void main() {
     '🫠.B',
     '🫠AA',
     [(0, 1), (2, 3), (2, 3)],
+    mode: HfCompatibilityMode.huggingFace,
   );
+  test('default preserves flag-only 1.4.4 behavior without Precompiled', () {
+    const prependX = {'type': 'Prepend', 'prepend': 'B'};
+    for (final op in [_replace('A', 'B'), prependX]) {
+      final t = _model([op]);
+      expect(t.encode('AB').ids, [0, 1]);
+      expect(TokenizerJsonLoader.fromJsonString(t.toJson()).encode('AB').ids, [
+        0,
+        1,
+      ]);
+      final hf = _model([op], mode: HfCompatibilityMode.huggingFace);
+      expect(hf.encode('AB').ids, op == prependX ? [1, 0, 1] : [1, 1]);
+    }
+  });
   check(
     'a deleted leading control leaves a gap in original rune positions',
     [_map],

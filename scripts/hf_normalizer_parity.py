@@ -37,9 +37,10 @@ def cases(pre):
         [pre, replace("(?=B)", "A")], [pre, replace("$", "B")],
         [pre, replace("^A"), prepend], [prepend, pre, replace("B"), replace("🫠", "BA")],
         [replace("A", "ＡＢ"), pre, replace("B🫠", "A"), pre],
-        [pre, replace("^.", "B")], [replace("A"), replace("B", "AA")],
+        [pre, replace("^.", "B")],
     ]:
         yield tiny("edits", ops, texts)
+    yield tiny("standalone", [replace("A"), replace("B", "AA")], texts)
     unicode_texts = ["ＡＢ🫠", "e\u0301B", "ﬃA", "ＢＡＡＢ", "A\x01B",
                      "B㍍A", "🫠①Ａ", "Ａe\u0301ﬃB", "🫠\u00a0B", "A\tB", "㍿Ａ"]
     for ops in [[pre], [pre, replace("A")], [replace("Ｂ", "Ａ"), pre, replace("f", "B")]]:
@@ -172,10 +173,22 @@ def main():
     }
     if mode != "dartDefault":
         known.clear()
-    unexpected = [r for r in errors if r["group"] != "nllb" or known.get(r["text"]) != r["dart"]]
+    # Validate the Dart default against 1.4.4 identity goldens, keeping
+    # the Python differences visible in the raw report.
+    def expected_difference(row):
+        if row["group"] == "standalone" and mode == "dartDefault":
+            text = row["text"]
+            return row["dart"] == [text, [MODEL["vocab"][c] for c in text],
+                                   [[i, i + 1] for i in range(len(text))]]
+        return row["group"] == "nllb" and known.get(row["text"]) == row["dart"]
+
+    if mode == "dartDefault" and any(not expected_difference(r) for r in rows
+                                     if r["group"] == "standalone"):
+        raise SystemExit("Default standalone behavior changed")
+    unexpected = [r for r in errors if not expected_difference(r)]
     if unexpected:
         raise SystemExit(f"{len(unexpected)} unexpected differences")
-    print(f"Unexpected differences: 0. Known NLLB differences: {len(errors)}.")
+    print(f"Unexpected differences: 0. Expected default differences: {len(errors)}.")
 
 
 if __name__ == "__main__":
