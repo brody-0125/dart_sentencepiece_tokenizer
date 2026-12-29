@@ -29,21 +29,26 @@ SentencePieceTokenizer _model(
   List<_Op> ops, {
   _Op? pre,
   bool added = false,
+  OffsetPolicy policy = OffsetPolicy.original,
   HfCompatibilityMode mode = HfCompatibilityMode.dartDefault,
-}) => HuggingFaceTokenizerLoader.fromMap({
-  'normalizer': {'type': 'Sequence', 'normalizers': ops},
-  'pre_tokenizer': pre,
-  if (added)
-    'added_tokens': [
-      {'id': 4, 'content': '<X>', 'normalized': false, 'special': true},
-    ],
-  'model': {
-    'type': 'BPE',
-    'unk_token': '<unk>',
-    'vocab': {'A': 0, 'B': 1, '🫠': 2, '<unk>': 3},
-    'merges': <String>[],
+}) => HuggingFaceTokenizerLoader.fromMap(
+  {
+    'normalizer': {'type': 'Sequence', 'normalizers': ops},
+    'pre_tokenizer': pre,
+    if (added)
+      'added_tokens': [
+        {'id': 4, 'content': '<X>', 'normalized': false, 'special': true},
+      ],
+    'model': {
+      'type': 'BPE',
+      'unk_token': '<unk>',
+      'vocab': {'A': 0, 'B': 1, '🫠': 2, '<unk>': 3},
+      'merges': <String>[],
+    },
   },
-}, compatibilityMode: mode);
+  compatibilityMode: mode,
+  offsetPolicy: policy,
+);
 
 void main() {
   test('escaped punctuation loads directly and from 1.0 snapshots', () {
@@ -310,6 +315,86 @@ void main() {
     expect(e.ids, [2, 4, 1]);
     expect(e.offsets, [(1, 2), (2, 5), (6, 7)]);
   });
+  const first = {
+    'type': 'Metaspace',
+    'replacement': '▁',
+    'prepend_scheme': 'first',
+    'split': true,
+  };
+  test('Metaspace first survives raw splits, snapshots and workers', () async {
+    final t = _model(
+      [_replace('^A')],
+      pre: {
+        'type': 'Sequence',
+        'pretokenizers': [
+          {'type': 'WhitespaceSplit'},
+          first,
+        ],
+      },
+      added: true,
+      mode: HfCompatibilityMode.huggingFace,
+    );
+    const cases = {
+      'AB': [1],
+      '<X>B': [4, 1],
+      'B B': [3, 1, 1],
+      ' B': [1],
+      'B▁B': [3, 1, 3, 1],
+      '▁B': [3, 1],
+      'B<X>B': [3, 1, 4, 1],
+      'B  B': [3, 1, 1],
+      '<X>AB': [4, 1],
+    };
+    final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
+    expect(t.encode('B▁B').wordIds, [0, 0, 1, 1]);
+    for (final model in [t, restored]) {
+      final batch = await model.encodeBatchParallel(
+        cases.keys.toList(),
+        numWorkers: 2,
+      );
+      for (final (i, text) in cases.keys.indexed) {
+        expect(batch[i].ids, cases[text], reason: text);
+        expect(model.encode(text).ids, cases[text], reason: text);
+      }
+    }
+  });
+
+  test('Metaspace first uses HF origins independently of returned offsets', () {
+    for (final policy in OffsetPolicy.values) {
+      final t = _model(
+        [_map],
+        pre: first,
+        mode: HfCompatibilityMode.huggingFace,
+        policy: policy,
+      );
+      final e = t.encode('\x01B');
+      expect(e.ids, [3, 1]);
+      final span = policy == OffsetPolicy.original ? (1, 2) : (0, 1);
+      expect(e.offsets, [span, span]);
+    }
+  });
+
+  test(
+    'Metaspace first follows an expansion across normalized token splits',
+    () {
+      final t = HuggingFaceTokenizerLoader.fromMap({
+        'normalizer': _replace('A', 'XB'),
+        'pre_tokenizer': first,
+        'added_tokens': [
+          {'id': 3, 'content': 'X', 'normalized': true},
+        ],
+        'model': {
+          'type': 'BPE',
+          'unk_token': '<unk>',
+          'vocab': {'<unk>': 0, 'B': 1, '▁': 2, 'X': 3},
+          'merges': <String>[],
+        },
+      }, compatibilityMode: HfCompatibilityMode.huggingFace);
+      expect(t.encode('A').ids, [3, 2, 1]);
+      expect(t.encode('XB').ids, [3, 1]);
+    },
+  );
+
   test('Metaspace prefix inherits the first surviving rune of each word', () {
     final t = _model(
       [_map, _replace('A')],

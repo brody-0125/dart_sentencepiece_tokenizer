@@ -754,6 +754,7 @@ class HuggingFaceTokenizerLoader {
           whitespaceSplit: whitespaceSplit,
           useMetaspace: true,
           addPrefixSpace: metaspace.addPrefixSpace,
+          prefixFirstOnly: metaspace.prefixFirstOnly,
           replacement: metaspace.replacement,
           split: metaspace.split,
         );
@@ -815,6 +816,7 @@ class HuggingFaceTokenizerLoader {
 
     return PreTokenizerSpec(
       addPrefixSpace: addPrefixSpace,
+      prefixFirstOnly: scheme == 'first',
       replacement: replacement,
       split: data['split'] as bool? ?? true,
     );

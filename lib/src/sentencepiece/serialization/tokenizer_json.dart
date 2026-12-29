@@ -140,6 +140,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
           'whitespace_split': preTokenizer!.whitespaceSplit,
           'use_metaspace': preTokenizer!.useMetaspace,
           'add_prefix_space': preTokenizer!.addPrefixSpace,
+          if (preTokenizer!.prefixFirstOnly) 'prefix_first_only': true,
           'replacement': preTokenizer!.replacement,
           'split': preTokenizer!.split,
         },
@@ -357,6 +358,8 @@ class TokenizerJsonLoader {
         whitespaceSplit: preTokenizerData['whitespace_split'] as bool? ?? false,
         useMetaspace: preTokenizerData['use_metaspace'] as bool? ?? true,
         addPrefixSpace: preTokenizerData['add_prefix_space'] as bool? ?? true,
+        prefixFirstOnly:
+            preTokenizerData['prefix_first_only'] as bool? ?? false,
         replacement: preTokenizerData['replacement'] as String? ?? '\u2581',
         split: preTokenizerData['split'] as bool? ?? true,
       );

@@ -165,8 +165,9 @@ class SpNormalizer {
   // keeps normalize() and added-token probes on a text-only path.
   (String, List<(int, int)?>?) _normalizeOrdered(
     String text,
-    List<(int, int)?>? spans,
-  ) {
+    List<(int, int)?>? spans, {
+    bool forceHfOffsets = false,
+  }) {
     for (var i = 0; i < operations.length && text.isNotEmpty; i++) {
       final op = operations[i];
       switch (op.type) {
@@ -189,7 +190,8 @@ class SpNormalizer {
               text,
               alignment: output,
               source: spans,
-              referenceOffsets: offsetPolicy == OffsetPolicy.huggingFace,
+              referenceOffsets:
+                  forceHfOffsets || offsetPolicy == OffsetPolicy.huggingFace,
             );
           }
           spans = output;
@@ -310,6 +312,25 @@ class SpNormalizer {
     }
     output.length = count;
     return (result, output);
+  }
+
+  /// Number of leading normalized runes anchored to source offset zero.
+  /// Metaspace 'first' depends on HF's projection, even when the caller
+  /// requests original offsets. Only that combination with a Precompiled
+  /// step needs a separate projection.
+  int hfPrefixLength(String input, List<(int, int)?> source) {
+    if (source.isEmpty) return 0;
+    if (offsetPolicy != OffsetPolicy.huggingFace &&
+        _compiledOperations.isNotEmpty) {
+      source = _normalizeOrdered(input, [
+        for (final (i, _) in input.runes.indexed) (i, i + 1),
+      ], forceHfOffsets: true).$2!;
+    }
+    var end = 0;
+    while (end < source.length && source[end]?.$1 == 0) {
+      end++;
+    }
+    return end;
   }
 
   /// Backward-compatible Unigram entry point for [normalizeWithAlignment].

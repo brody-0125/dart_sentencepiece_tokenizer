@@ -211,6 +211,9 @@ class PreTokenizerSpec {
   final bool whitespaceSplit;
   final bool useMetaspace;
   final bool addPrefixSpace;
+
+  /// In HF mode, 'first' restricts the prefix to source offset zero.
+  final bool prefixFirstOnly;
   final String replacement;
   final bool split;
 
@@ -218,6 +221,7 @@ class PreTokenizerSpec {
     this.whitespaceSplit = false,
     this.useMetaspace = true,
     this.addPrefixSpace = true,
+    this.prefixFirstOnly = false,
     this.replacement = '\u2581',
     this.split = true,
   });
