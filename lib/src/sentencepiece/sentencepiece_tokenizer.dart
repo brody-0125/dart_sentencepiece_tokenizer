@@ -405,6 +405,13 @@ class SentencePieceTokenizer {
     return _applyPostProcessing(builder.build());
   }
 
+  int _roundedPaddingTarget(int target) {
+    final multiple = _paddingConfig!.padToMultipleOf;
+    if (multiple == null || multiple <= 0) return target;
+    final remainder = target % multiple;
+    return remainder == 0 ? target : target + multiple - remainder;
+  }
+
   Encoding _applyPostProcessing(
     Encoding encoding, {
     bool applyTruncation = true,
@@ -427,27 +434,23 @@ class SentencePieceTokenizer {
           _paddingConfig!.padTokenId ?? (vocab.padId >= 0 ? vocab.padId : 0);
       final padToken = _paddingConfig!.padToken ?? vocab.padPiece;
 
-      if (_paddingConfig!.length != null) {
-        result = result.withPadding(
-          targetLength: _paddingConfig!.length!,
-          padTokenId: padTokenId,
-          padToken: padToken,
-          padOnRight: padOnRight,
-          padTypeId: _paddingConfig!.padTypeId,
-          padSequenceId: padSequenceId,
-        );
-      }
-
-      if (_paddingConfig!.padToMultipleOf != null) {
-        result = result.withPaddingToMultipleOf(
-          multiple: _paddingConfig!.padToMultipleOf!,
-          padTokenId: padTokenId,
-          padToken: padToken,
-          padOnRight: padOnRight,
-          padTypeId: _paddingConfig!.padTypeId,
-          padSequenceId: padSequenceId,
-        );
-      }
+      // HF rounds the requested target, even when the input is longer.
+      // Keep the historical Dart single-encode rule of rounding the larger
+      // of the fixed target and actual length.
+      final fixed = _paddingConfig!.length;
+      final target =
+          fixed == null ||
+              (!_normalizer.matchNormalizedTokens && result.length > fixed)
+          ? result.length
+          : fixed;
+      result = result.withPadding(
+        targetLength: _roundedPaddingTarget(target),
+        padTokenId: padTokenId,
+        padToken: padToken,
+        padOnRight: padOnRight,
+        padTypeId: _paddingConfig!.padTypeId,
+        padSequenceId: padSequenceId,
+      );
     }
 
     return result;
@@ -478,13 +481,7 @@ class SentencePieceTokenizer {
             .reduce((a, b) => a > b ? a : b);
       }
 
-      if (_paddingConfig!.padToMultipleOf != null) {
-        final multiple = _paddingConfig!.padToMultipleOf!;
-        final remainder = targetLength % multiple;
-        if (remainder != 0) {
-          targetLength += multiple - remainder;
-        }
-      }
+      targetLength = _roundedPaddingTarget(targetLength);
 
       results = results
           .map(
@@ -1316,13 +1313,71 @@ class SentencePieceTokenizer {
     ];
   }
 
+  // HF selects non-overlapping leftmost-longest literals before applying
+  // single_word and whitespace flags. Rejected matches remain in the gap
+  // for the model. They cannot be retried as shorter added tokens.
+  List<_AddedTokenMatch> _findHfAddedTokenMatches(
+    List<int> chars,
+    _AddedPatterns patterns,
+  ) {
+    final matches = <_AddedTokenMatch>[];
+    var cursor = 0;
+    while (cursor < chars.length) {
+      SpAddedToken? best;
+      var width = 0;
+      for (final (token, literal) in patterns.candidates(chars[cursor])) {
+        if (literal.length > width && _startsWith(chars, cursor, literal)) {
+          width = literal.length;
+          best = token;
+        }
+      }
+      if (best == null) {
+        cursor++;
+        continue;
+      }
+      final contentStart = cursor;
+      cursor += width;
+      if (best.singleWord &&
+          ((contentStart > 0 && _isWordRune(chars[contentStart - 1])) ||
+              (cursor < chars.length && _isWordRune(chars[cursor])))) {
+        continue;
+      }
+      final previousEnd = matches.isEmpty ? 0 : matches.last.end;
+      var start = contentStart;
+      var end = cursor;
+      if (best.lstrip) {
+        while (start > previousEnd && _isWhitespaceRune(chars[start - 1])) {
+          start--;
+        }
+      }
+      if (best.rstrip) {
+        while (end < chars.length && _isWhitespaceRune(chars[end])) {
+          end++;
+        }
+      }
+      matches.add(
+        _AddedTokenMatch(
+          contentStart: contentStart,
+          contentEnd: cursor,
+          start: start,
+          end: end,
+          token: best,
+        ),
+      );
+      cursor = end;
+    }
+    return matches;
+  }
+
   List<_AddedTokenMatch> _findAddedTokenMatches(
     List<int> chars,
     _AddedPatterns patterns, {
     required bool probeRaw,
   }) {
+    if (_normalizer.matchNormalizedTokens) {
+      return _findHfAddedTokenMatches(chars, patterns);
+    }
     final matches = <_AddedTokenMatch>[];
-    final ordered = _normalizer.matchNormalizedTokens;
     var whitespaceEnd = 0;
     var cursor = 0;
     while (cursor < chars.length) {
@@ -1351,10 +1406,9 @@ class SentencePieceTokenizer {
             end++;
           }
         }
-        final wordEnd = ordered ? contentEnd : end;
         if (token.singleWord &&
             ((contentStart > 0 && _isWordRune(chars[contentStart - 1])) ||
-                (wordEnd < chars.length && _isWordRune(chars[wordEnd])))) {
+                (end < chars.length && _isWordRune(chars[end])))) {
           continue;
         }
         final candidate = _AddedTokenMatch(

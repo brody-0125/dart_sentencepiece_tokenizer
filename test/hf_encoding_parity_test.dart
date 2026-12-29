@@ -42,6 +42,67 @@ _Json _template() => {
 };
 
 void main() {
+  for (final normalized in [true, false]) {
+    test(
+      'longest single_word rejection leaves a gap (normalized=$normalized)',
+      () {
+        final spec = _bpe()
+          ..['added_tokens'] = [
+            {'id': 6, 'content': 'M', 'normalized': normalized},
+            {
+              'id': 7,
+              'content': 'MN',
+              'normalized': normalized,
+              'single_word': true,
+            },
+            {'id': 8, 'content': 'N', 'normalized': normalized},
+          ];
+        final t = HuggingFaceTokenizerLoader.fromMap(
+          spec,
+          compatibilityMode: HfCompatibilityMode.huggingFace,
+        );
+        expect(t.encode('MNA').ids, [3, 3, 1]);
+        expect(t.encode('MNA').wordIds, [0, 0, 0]);
+        expect(t.encode('MNM').ids, [3, 3, 6]);
+        expect(t.encode('MN').ids, [7]);
+        expect(HuggingFaceTokenizerLoader.fromMap(spec).encode('MNA').ids, [
+          6,
+          8,
+          5,
+          1,
+        ]);
+      },
+    );
+  }
+
+  for (final direction in SpPaddingDirection.values) {
+    test('fixed padding is rounded once in HF mode ($direction)', () {
+      for (final mode in HfCompatibilityMode.values) {
+        final t =
+            HuggingFaceTokenizerLoader.fromMap({
+              ..._bpe(),
+              'normalizer': {'type': 'Sequence', 'normalizers': <_Json>[]},
+            }, compatibilityMode: mode)..enablePadding(
+              length: 5,
+              padToMultipleOf: 4,
+              direction: direction,
+              padTokenId: 3,
+            );
+        final batch = t.encodeBatch(['AA', 'A' * 8, 'A' * 9]);
+        expect(batch.map((e) => e.length), [8, 8, 9]);
+        expect(t.encode('AA').ids, batch.first.ids);
+        expect(
+          t.encode('A' * 9).length,
+          mode == HfCompatibilityMode.dartDefault ? 12 : 9,
+        );
+        expect(
+          t.encodePair('A' * 4, 'A' * 5).length,
+          mode == HfCompatibilityMode.dartDefault ? 12 : 9,
+        );
+      }
+    });
+  }
+
   for (final mode in [
     HfPrecompiledMode.grapheme,
     HfPrecompiledMode.tokenizers0233,
