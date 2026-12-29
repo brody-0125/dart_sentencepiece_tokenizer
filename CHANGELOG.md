@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When upgrading from 1.4.4, HF BPE models with `fuse_unk: true` can emit
+  fewer unknown IDs (#76). Keep the old snapshot to reproduce cached IDs.
 - Ordered HF normalizers now track original rune spans through deletions,
   replacements, expansions and prepends (#78). Recompute cached offsets.
 - HF mode handles Unicode whitespace, normalized added tokens, pair

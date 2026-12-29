@@ -379,7 +379,7 @@ keep their own normalization and alignment.
 
 | `compatibilityMode` | `offsetPolicy` | Use case | Earlier `HfPrecompiledMode` |
 |---|---|---|---|
-| `dartDefault` | `original` | Default. Keep existing Dart IDs and source positions | `compatible` |
+| `dartDefault` | `original` | Default. Keep develop encoding rules and track source positions | `compatible` |
 | `huggingFace` | `original` | HF encoding with source positions for highlighting | `grapheme` |
 | `huggingFace` | `huggingFace` | Compare encodings and offsets with Python tokenizers 0.23.3 | `tokenizers0233` |
 | `dartDefault` | `huggingFace` | Replay HF offset accounting on `dartDefault` matches while keeping existing IDs | No equivalent |
@@ -492,6 +492,22 @@ for example `{"a": 0, "b": 1, "ab": 2}`. An array such as
 If a BPE export uses a vocabulary array, use the original SentencePiece
 protobuf or obtain a compatible export that preserves token IDs and merge
 order. Relabeling the model as Unigram changes the algorithm.
+
+**Upgrading BPE indexes from 1.4.4.** The default tracks develop
+(`46f81c3`), which already honors `model.fuse_unk` (#76). The published
+1.4.4 loader ignored that flag for HF BPE. With the pinned NLLB JSON,
+two unknown characters in `𐐀🫠` now produce one unknown ID. If your index
+requires the previous IDs, load your 1.4.4 package snapshot or explicitly
+disable fusion on a private copy of the BPE model before loading it.
+Recompute offsets after upgrading. Keep the original HF file for Python
+comparisons.
+
+```dart
+final copy = jsonDecode(hfJson) as Map<String, dynamic>;
+final model = copy['model'] as Map<String, dynamic>;
+if (model['type'] == 'BPE') model['fuse_unk'] = false;
+final tokenizer = HuggingFaceTokenizerLoader.fromMap(copy);
+```
 
 Hugging Face Unigram reads `model.byte_fallback` for encoding. If omitted,
 it defaults to `false`. Files that previously relied on a `ByteFallback`
