@@ -1869,28 +1869,46 @@ class _TokenizedPiece {
 
 typedef _AddedPattern = (SpAddedToken, List<int>);
 
-// Most raw special tokens start with a small set of runes. Always
-// consider lstrip and normalized probes even at unrelated positions.
-// Keep declaration order for ties without duplicating candidate lists.
+// Keep declaration order for equal-length matches, including rules that
+// can match after left stripping or normalization of a raw candidate.
 class _AddedPatterns {
   final List<_AddedPattern> all;
-  final _initials = <int>{};
+  final _byFirst = <int, List<_AddedPattern>>{};
   final _fallback = <_AddedPattern>[];
 
   _AddedPatterns(this.all, {required bool probeRaw}) {
+    bool fallback(SpAddedToken token) =>
+        token.lstrip || (probeRaw && token.normalized);
+
     for (final entry in all) {
       final (token, chars) = entry;
       if (chars.isEmpty) continue;
-      if (token.lstrip || (probeRaw && token.normalized)) {
+      if (fallback(token)) {
         _fallback.add(entry);
       } else {
-        _initials.add(chars.first);
+        _byFirst[chars.first] ??= [];
+      }
+    }
+    if (_byFirst.isEmpty) return;
+    // Bound both construction time and storage to O(number of rules).
+    if (_fallback.length * _byFirst.length > all.length) {
+      _byFirst.updateAll((_, _) => all);
+      return;
+    }
+    for (final entry in all) {
+      final (token, chars) = entry;
+      if (chars.isEmpty) continue;
+      if (fallback(token)) {
+        for (final bucket in _byFirst.values) {
+          bucket.add(entry);
+        }
+      } else {
+        _byFirst[chars.first]!.add(entry);
       }
     }
   }
 
-  List<_AddedPattern> candidates(int first) =>
-      _initials.contains(first) ? all : _fallback;
+  List<_AddedPattern> candidates(int first) => _byFirst[first] ?? _fallback;
 }
 
 class _AddedTokenMatch {
