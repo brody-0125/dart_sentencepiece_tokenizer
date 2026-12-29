@@ -341,9 +341,28 @@ class SentencePieceTokenizer {
     }
 
     if (config.hfTemplate case final template?) {
-      final body = _encodeSequence(text, typeId: 0, sequenceId: 0);
+      var body = _encodeSequence(text, typeId: 0, sequenceId: 0);
+      final add = addSpecialTokens ?? true;
+      // HF truncates the body once, before any repeated template steps.
+      if (_truncationConfig case final limit?) {
+        final budget = limit.maxLength - (add ? template.count(false) : 0);
+        if (budget < 0) throw ArgumentError('Template exceeds maxLength');
+        if (body.length > budget &&
+            budget > 0 &&
+            limit.strategy == TruncationStrategy.onlySecond) {
+          throw ArgumentError('Missing second sequence for truncation');
+        }
+        if (limit.strategy != TruncationStrategy.doNotTruncate) {
+          body = body.withTruncation(
+            maxLength: budget,
+            truncateFromEnd: limit.direction == SpTruncationDirection.right,
+          );
+        }
+      }
       return _applyPostProcessing(
-        template.apply(body, addSpecialTokens: addSpecialTokens ?? true),
+        template.apply(body, addSpecialTokens: add),
+        applyTruncation: false,
+        padSequenceId: template.implicitSingle ? 0 : null,
       );
     }
     final shouldAddBos = addSpecialTokens ?? config.addBosToken;
@@ -389,6 +408,7 @@ class SentencePieceTokenizer {
   Encoding _applyPostProcessing(
     Encoding encoding, {
     bool applyTruncation = true,
+    int? padSequenceId,
   }) {
     var result = encoding;
 
@@ -414,6 +434,7 @@ class SentencePieceTokenizer {
           padToken: padToken,
           padOnRight: padOnRight,
           padTypeId: _paddingConfig!.padTypeId,
+          padSequenceId: padSequenceId,
         );
       }
 
@@ -424,6 +445,7 @@ class SentencePieceTokenizer {
           padToken: padToken,
           padOnRight: padOnRight,
           padTypeId: _paddingConfig!.padTypeId,
+          padSequenceId: padSequenceId,
         );
       }
     }
@@ -433,24 +455,13 @@ class SentencePieceTokenizer {
 
   List<Encoding> _applyBatchPostProcessing(
     List<Encoding> encodings, {
-    bool applyTruncation = true,
+    bool pair = false,
   }) {
     if (encodings.isEmpty) return encodings;
-
     var results = encodings;
-
-    if (applyTruncation && _truncationConfig != null) {
-      results = results
-          .map(
-            (e) => e.withTruncation(
-              maxLength: _truncationConfig!.maxLength,
-              truncateFromEnd:
-                  _truncationConfig!.direction == SpTruncationDirection.right,
-              preserveSpecialTokens: true,
-            ),
-          )
-          .toList();
-    }
+    final padSequenceId = !pair && config.hfTemplate?.implicitSingle == true
+        ? 0
+        : null;
 
     if (_paddingConfig != null) {
       final padOnRight = _paddingConfig!.direction == SpPaddingDirection.right;
@@ -483,6 +494,7 @@ class SentencePieceTokenizer {
               padToken: padToken,
               padOnRight: padOnRight,
               padTypeId: _paddingConfig!.padTypeId,
+              padSequenceId: padSequenceId,
             ),
           )
           .toList();
@@ -545,12 +557,7 @@ class SentencePieceTokenizer {
       numSpecialTokens = addSpecialTokens == false ? 0 : template.count(true);
     }
 
-    // Encode both sequences without special tokens
-    final savedPadding = _paddingConfig;
-    final savedTruncation = _truncationConfig;
-    _paddingConfig = null;
-    _truncationConfig = null;
-
+    // _encodeSequence never applies padding, templates or truncation.
     final encoding1 = _encodeSequence(text, typeId: 0, sequenceId: 0);
     final encoding2 = _encodeSequence(
       textPair,
@@ -558,14 +565,20 @@ class SentencePieceTokenizer {
       sequenceId: 1,
     );
 
-    _paddingConfig = savedPadding;
-    _truncationConfig = savedTruncation;
-
     // Apply pair truncation if maxLength is specified
     Encoding truncated1;
     Encoding truncated2;
 
-    if (effectiveMaxLength != null) {
+    if (effectiveMaxLength != null &&
+        _normalizer.compatibilityMode == HfCompatibilityMode.huggingFace) {
+      (truncated1, truncated2) = _truncateHfPair(
+        encoding1,
+        encoding2,
+        effectiveMaxLength - numSpecialTokens,
+        effectiveStrategy,
+        configuredTruncation?.direction != SpTruncationDirection.left,
+      );
+    } else if (effectiveMaxLength != null) {
       (truncated1, truncated2) = Encoding.truncatePair(
         encodingA: encoding1,
         encodingB: encoding2,
@@ -674,60 +687,91 @@ class SentencePieceTokenizer {
     return builder.build();
   }
 
+  static (Encoding, Encoding) _truncateHfPair(
+    Encoding a,
+    Encoding b,
+    int budget,
+    TruncationStrategy strategy,
+    bool fromEnd,
+  ) {
+    if (strategy == TruncationStrategy.doNotTruncate ||
+        a.length + b.length <= budget) {
+      return (a, b);
+    }
+    if (budget < 0) throw ArgumentError('Template exceeds maxLength');
+    if (budget == 0) return (Encoding.empty(), Encoding.empty());
+
+    int first;
+    switch (strategy) {
+      case TruncationStrategy.longestFirst:
+        // Give an odd extra token to the originally longer input, or B
+        // when tied. Preserve short inputs that fit within half the budget.
+        final target = (budget + (a.length > b.length ? 1 : 0)) ~/ 2;
+        first = target.clamp(budget - b.length, a.length);
+      case TruncationStrategy.onlyFirst:
+        first = budget - b.length;
+        if (first <= 0) {
+          throw ArgumentError('First sequence too short to truncate');
+        }
+      case TruncationStrategy.onlySecond:
+        first = a.length;
+        if (budget <= first) {
+          throw ArgumentError('Second sequence too short to truncate');
+        }
+      case TruncationStrategy.doNotTruncate:
+        return (a, b);
+    }
+    return (
+      a.withTruncation(maxLength: first, truncateFromEnd: fromEnd),
+      b.withTruncation(maxLength: budget - first, truncateFromEnd: fromEnd),
+    );
+  }
+
+  // Defer only padding until the batch length is known. Keep the direction
+  // and strategy available to encodePair and restore settings on errors.
+  List<Encoding> _batch(
+    List<Encoding> Function() encodeAll, {
+    bool pair = false,
+  }) {
+    final padding = _paddingConfig;
+    _paddingConfig = null;
+    final List<Encoding> encodings;
+    try {
+      encodings = encodeAll();
+    } finally {
+      _paddingConfig = padding;
+    }
+    return _applyBatchPostProcessing(encodings, pair: pair);
+  }
+
   /// Encode multiple text pairs.
   List<Encoding> encodePairBatch(
     List<(String, String)> textPairs, {
     bool? addSpecialTokens,
     int? maxLength,
     TruncationStrategy? strategy,
-  }) {
-    final savedPadding = _paddingConfig;
-    final savedTruncation = _truncationConfig;
-    final effectiveMaxLength = maxLength ?? savedTruncation?.maxLength;
-    final effectiveStrategy =
-        strategy ??
-        savedTruncation?.strategy ??
-        TruncationStrategy.longestFirst;
-    _paddingConfig = null;
-    _truncationConfig = null;
-
-    final encodings = textPairs
-        .map(
-          (pair) => encodePair(
-            pair.$1,
-            pair.$2,
-            addSpecialTokens: addSpecialTokens,
-            maxLength: effectiveMaxLength,
-            strategy: effectiveStrategy,
-          ),
-        )
-        .toList();
-
-    _paddingConfig = savedPadding;
-    _truncationConfig = savedTruncation;
-
-    return _applyBatchPostProcessing(
-      encodings,
-      applyTruncation: effectiveMaxLength == null,
-    );
-  }
+  }) => _batch(
+    () => [
+      for (final (a, b) in textPairs)
+        encodePair(
+          a,
+          b,
+          addSpecialTokens: addSpecialTokens,
+          maxLength: maxLength,
+          strategy: strategy,
+        ),
+    ],
+    pair: true,
+  );
 
   /// Encode multiple texts.
-  List<Encoding> encodeBatch(List<String> texts, {bool? addSpecialTokens}) {
-    final savedPadding = _paddingConfig;
-    final savedTruncation = _truncationConfig;
-    _paddingConfig = null;
-    _truncationConfig = null;
-
-    final encodings = texts
-        .map((text) => encode(text, addSpecialTokens: addSpecialTokens))
-        .toList();
-
-    _paddingConfig = savedPadding;
-    _truncationConfig = savedTruncation;
-
-    return _applyBatchPostProcessing(encodings);
-  }
+  List<Encoding> encodeBatch(List<String> texts, {bool? addSpecialTokens}) =>
+      _batch(
+        () => [
+          for (final text in texts)
+            encode(text, addSpecialTokens: addSpecialTokens),
+        ],
+      );
 
   /// Encode multiple texts in parallel using Isolates.
   Future<List<Encoding>> encodeBatchParallel(
@@ -746,6 +790,7 @@ class SentencePieceTokenizer {
     final chunkSize = (texts.length / workerCount).ceil();
 
     final modelData = _SerializableModelData.fromTokenizer(this);
+    final truncation = _truncationConfig;
     final futures = <Future<List<_EncodingData>>>[];
 
     for (var i = 0; i < workerCount; i++) {
@@ -757,8 +802,13 @@ class SentencePieceTokenizer {
 
       futures.add(
         Isolate.run(
-          () =>
-              _encodeChunkInIsolate(chunk, modelData, config, addSpecialTokens),
+          () => _encodeChunkInIsolate(
+            chunk,
+            modelData,
+            config,
+            addSpecialTokens,
+            truncation,
+          ),
         ),
       );
     }
@@ -2009,8 +2059,10 @@ List<_EncodingData> _encodeChunkInIsolate(
   _SerializableModelData modelData,
   SentencePieceConfig config,
   bool? addSpecialTokens,
+  SpTruncationConfig? truncation,
 ) {
-  final tokenizer = modelData.recreateTokenizer(config);
+  final tokenizer = modelData.recreateTokenizer(config)
+    .._truncationConfig = truncation;
   final results = <_EncodingData>[];
 
   for (final text in texts) {

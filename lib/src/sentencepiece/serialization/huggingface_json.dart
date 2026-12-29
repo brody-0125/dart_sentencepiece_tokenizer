@@ -957,9 +957,11 @@ class HuggingFaceTokenizerLoader {
     final truncation = data['truncation'];
     if (truncation is Map<String, dynamic>) {
       final maxLength = truncation['max_length'];
-      if (maxLength is! int || maxLength <= 0) {
+      if (maxLength is! int ||
+          maxLength < 0 ||
+          (maxLength == 0 && !tokenizer.normalizer.matchNormalizedTokens)) {
         throw const FormatException(
-          'Hugging Face truncation is missing a positive max_length',
+          'Hugging Face truncation has invalid max_length',
         );
       }
       final stride = truncation['stride'] as int? ?? 0;

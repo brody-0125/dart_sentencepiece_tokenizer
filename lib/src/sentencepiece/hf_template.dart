@@ -11,7 +11,11 @@ class HfTemplate {
   final List<_Step> _pair;
   final String _json;
 
-  HfTemplate._(this._single, this._pair, this._json);
+  // Without a post-processor HF treats the entire padded single input as
+  // sequence zero. Explicit templates track only the inserted sequence.
+  final bool implicitSingle;
+
+  HfTemplate._(this._single, this._pair, this._json, this.implicitSingle);
 
   static HfTemplate? parse(Object? source) {
     if (source is! Map || source['type'] != 'TemplateProcessing') return null;
@@ -76,7 +80,12 @@ class HfTemplate {
       return steps;
     }
 
-    return HfTemplate._(read('single'), read('pair'), jsonEncode(source));
+    return HfTemplate._(
+      read('single'),
+      read('pair'),
+      jsonEncode(source),
+      source['single'] == null,
+    );
   }
 
   Map<String, dynamic> toJson() => jsonDecode(_json) as Map<String, dynamic>;
@@ -86,7 +95,13 @@ class HfTemplate {
 
   Encoding apply(Encoding a, {Encoding? b, required bool addSpecialTokens}) {
     final builder = EncodingBuilder();
-    for (final step in b == null ? _single : _pair) {
+    final steps = b == null ? _single : _pair;
+    // The reference stores only the final range for each sequence ID.
+    final lastA = steps.lastIndexWhere((step) => step.sequence == 0);
+    final lastB = b == null
+        ? -1
+        : steps.lastIndexWhere((step) => step.sequence == 1);
+    for (final (index, step) in steps.indexed) {
       final sequence = step.sequence;
       if (sequence == null) {
         if (addSpecialTokens) {
@@ -107,6 +122,7 @@ class HfTemplate {
           offset: e.offsets[i],
           wordId: e.wordIds[i],
           sequenceId: sequence,
+          includeSequence: index == (sequence == 0 ? lastA : lastB),
         );
       }
     }

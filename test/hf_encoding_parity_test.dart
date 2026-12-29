@@ -181,6 +181,70 @@ void main() {
         expect(e.ids, [1, 0]);
         expect(e.offsets, [(0, 1), (1, 3)]);
       });
+      test(
+        'pair truncation preserves direction, tie rules and settings after errors',
+        () {
+          final t = load(_bpe())
+            ..enableTruncation(
+              maxLength: 4,
+              direction: SpTruncationDirection.left,
+            );
+          expect(t.encodePair('ABA', 'AB').ids, [4, 1, 1, 4]);
+          expect(t.encodePairBatch([('ABA', 'AB')]).single.offsets, [
+            (1, 2),
+            (2, 3),
+            (0, 1),
+            (1, 2),
+          ]);
+          expect(t.encodePair('ABA', 'BAB', maxLength: 5).sequenceIds, [
+            0,
+            0,
+            1,
+            1,
+            1,
+          ]);
+          t.enablePadding(length: 6);
+          expect(
+            () => t.encodePairBatch(
+              [('ABA', 'AB')],
+              strategy: TruncationStrategy.onlyFirst,
+              maxLength: 2,
+            ),
+            throwsArgumentError,
+          );
+          expect(t.padding?.length, 6);
+          expect(t.truncation?.direction, SpTruncationDirection.left);
+          expect(t.encodePair('ABA', 'AB').length, 6);
+          expect(t.encode('A').sequenceIds, List.filled(6, 0));
+        },
+      );
+      test(
+        'repeat templates truncate before expansion in workers and batches',
+        () async {
+          final t =
+              load({
+                  ..._bpe(),
+                  'post_processor': {
+                    'type': 'TemplateProcessing',
+                    'single': [_seq('A'), _seq('A')],
+                    'pair': [_seq('A'), _seq('B', 1), _seq('A')],
+                    'special_tokens': <String, dynamic>{},
+                  },
+                })
+                ..enableTruncation(maxLength: 2)
+                ..enablePadding(length: 5);
+          final inputs = List.filled(9, 'ABA');
+          for (final e in [
+            t.encode('ABA'),
+            ...t.encodeBatch(inputs),
+            ...await t.encodeBatchParallel(inputs, numWorkers: 2),
+          ]) {
+            expect(e.ids.take(4), [1, 4, 1, 4]);
+            expect(e.sequenceIds, [null, null, 0, 0, null]);
+          }
+          expect(t.encodePair('A', 'B').sequenceIds, [null, 1, 0, null, null]);
+        },
+      );
       test('HF whitespace in splitting and stripped added tokens', () {
         final t = load({
           ..._bpe(),

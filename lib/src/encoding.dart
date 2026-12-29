@@ -239,6 +239,7 @@ class Encoding {
     String padToken = '[PAD]',
     bool padOnRight = true,
     int padTypeId = 0,
+    int? padSequenceId,
   }) {
     if (length >= targetLength) {
       return this;
@@ -275,7 +276,7 @@ class Encoding {
     final paddedWordIds = List<int?>.filled(targetLength, null);
     paddedWordIds.setRange(dstOffset, dstOffset + srcLen, wordIds);
 
-    final paddedSequenceIds = List<int?>.filled(targetLength, null);
+    final paddedSequenceIds = List<int?>.filled(targetLength, padSequenceId);
     paddedSequenceIds.setRange(dstOffset, dstOffset + srcLen, sequenceIds);
 
     return Encoding._typed(
@@ -296,6 +297,7 @@ class Encoding {
     String padToken = '[PAD]',
     bool padOnRight = true,
     int padTypeId = 0,
+    int? padSequenceId,
   }) {
     if (multiple <= 0) return this;
 
@@ -309,6 +311,7 @@ class Encoding {
       padToken: padToken,
       padOnRight: padOnRight,
       padTypeId: padTypeId,
+      padSequenceId: padSequenceId,
     );
   }
 
@@ -500,6 +503,7 @@ class EncodingBuilder {
     required (int, int) offset,
     int? wordId,
     int? sequenceId,
+    bool includeSequence = true,
   }) {
     _tokens.add(token);
     _ids.add(id);
@@ -508,7 +512,7 @@ class EncodingBuilder {
     _specialTokensMask.add(0);
     _offsets.add(offset);
     _wordIds.add(wordId);
-    _sequenceIds.add(sequenceId ?? typeId);
+    _sequenceIds.add(includeSequence ? sequenceId ?? typeId : null);
   }
 
   void addSpecialToken({
