@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../hf_template.dart';
 import '../model/model_proto.dart';
 import '../sentencepiece_tokenizer.dart';
 import 'huggingface_json.dart';
@@ -84,6 +85,8 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
           ],
       },
       'config': {
+        if (config.hfTemplate case final template?)
+          'hf_template': template.toJson(),
         'add_bos_token': config.addBosToken,
         'add_eos_token': config.addEosToken,
         'pair_eos_tokens_between_sequences':
@@ -319,6 +322,7 @@ class TokenizerJsonLoader {
       final configData = data['config'] as Map<String, dynamic>?;
       if (configData != null) {
         finalConfig = SentencePieceConfig(
+          hfTemplate: HfTemplate.parse(configData['hf_template']),
           addBosToken: configData['add_bos_token'] as bool? ?? false,
           addEosToken: configData['add_eos_token'] as bool? ?? false,
           pairEosTokensBetweenSequences:

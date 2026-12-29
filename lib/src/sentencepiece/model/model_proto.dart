@@ -131,7 +131,8 @@ class TrainerSpec {
   String toString() => 'TrainerSpec(type: $modelType, vocab: $vocabSize)';
 }
 
-/// Hugging Face Precompiled matching and source-offset policy.
+/// HF pipeline behavior. The two opt-in modes apply ordered normalization,
+/// HF added-token matching and the model's special-token templates.
 enum HfPrecompiledMode {
   /// Preserve existing Dart token IDs and track surviving source runes.
   compatible,

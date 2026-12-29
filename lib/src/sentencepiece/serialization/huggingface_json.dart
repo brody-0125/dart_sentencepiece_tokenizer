@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../hf_template.dart';
 import '../model/model_proto.dart';
 import '../normalizer/precompiled_charsmap.dart';
 import '../sentencepiece_tokenizer.dart';
@@ -149,6 +150,11 @@ class HuggingFaceTokenizerLoader {
       finalConfig = config;
     } else {
       finalConfig = SentencePieceConfig(
+        hfTemplate: precompiledMode == HfPrecompiledMode.compatible
+            ? null
+            : HfTemplate.parse(
+                data['post_processor'] ?? const {'type': 'TemplateProcessing'},
+              ),
         addBosToken: meta.addBosToken,
         addEosToken: meta.addEosToken,
         pairEosTokensBetweenSequences: meta.pairEosTokensBetweenSequences,
@@ -420,7 +426,7 @@ class HuggingFaceTokenizerLoader {
     }
 
     final normalizerData = data['normalizer'] as Map<String, dynamic>?;
-    final normalizer = _parseNormalizer(normalizerData);
+    final normalizer = _parseNormalizer(normalizerData, precompiledMode);
     final preTokenizer = _parsePreTokenizer(
       data['pre_tokenizer'] as Map<String, dynamic>?,
       provesLiteralSpacesAbsent: normalizer.provesLiteralSpacesAbsent,
@@ -484,11 +490,11 @@ class HuggingFaceTokenizerLoader {
     bool removeExtraWhitespaces,
     List<NormalizerOperation> operations,
   })
-  _parseNormalizer(Map<String, dynamic>? data) {
+  _parseNormalizer(Map<String, dynamic>? data, HfPrecompiledMode mode) {
     if (data == null) {
       return (
-        addDummyPrefix: true,
-        escapeWhitespaces: true,
+        addDummyPrefix: mode == HfPrecompiledMode.compatible,
+        escapeWhitespaces: mode == HfPrecompiledMode.compatible,
         provesLiteralSpacesAbsent: false,
         removeExtraWhitespaces: false,
         operations: const [],
@@ -553,7 +559,10 @@ class HuggingFaceTokenizerLoader {
             NormalizerOperation(type: 'Prepend', replacement: prepend),
           );
         case 'Replace':
-          final pattern = _parseReplacePattern(normalizer['pattern']);
+          final raw = _parseReplacePattern(normalizer['pattern']);
+          final pattern = mode == HfPrecompiledMode.compatible
+              ? raw
+              : _hfDots(raw);
           final replacement = normalizer['content'];
           if (replacement is! String) {
             throw const FormatException(
@@ -602,6 +611,7 @@ class HuggingFaceTokenizerLoader {
     // Running this exact pair literally would add an extra token to existing
     // Llama encodings. Any additional edits require the ordered pipeline.
     final legacyPrefix =
+        mode == HfPrecompiledMode.compatible &&
         operations.length == 2 &&
         operations.first.type == 'Prepend' &&
         operations.first.replacement == '▁' &&
@@ -624,6 +634,26 @@ class HuggingFaceTokenizerLoader {
     } on FormatException catch (error) {
       throw FormatException('Invalid Precompiled charsmap base64: $error');
     }
+  }
+
+  // The HF regex wildcard excludes only LF. Dart also excludes CR and
+  // Unicode line separators. Leave escapes and bracket classes untouched.
+  static String _hfDots(String pattern) {
+    if (!pattern.contains('.')) return pattern;
+    var inClass = false;
+    final result = StringBuffer();
+    for (var i = 0; i < pattern.length; i++) {
+      final c = pattern[i];
+      if (c == '\\' && i + 1 < pattern.length) {
+        result.write(c);
+        result.write(pattern[++i]);
+        continue;
+      }
+      if (c == '[') inClass = true;
+      if (c == ']') inClass = false;
+      result.write(c == '.' && !inClass ? r'[^\n]' : c);
+    }
+    return result.toString();
   }
 
   static String _parseReplacePattern(Object? rawPattern) {

@@ -1,0 +1,205 @@
+import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
+import 'package:test/test.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+_Json _seq(String name, [int type = 0]) => {
+  'Sequence': {'id': name, 'type_id': type},
+};
+_Json _special(String name, [int type = 0]) => {
+  'SpecialToken': {'id': name, 'type_id': type},
+};
+_Json _bpe() => {
+  'model': {
+    'type': 'BPE',
+    'vocab': {'<s>': 0, 'A': 1, '</s>': 2, '<unk>': 3, 'B': 4, '▁': 5},
+    'unk_token': '<unk>',
+    'merges': <String>[],
+  },
+};
+_Json _template() => {
+  'type': 'TemplateProcessing',
+  'single': [_seq('A'), _special('tail')],
+  'pair': [
+    _special('start'),
+    _seq('A'),
+    _special('start', 1),
+    _seq('B', 1),
+    _special('tail', 1),
+  ],
+  'special_tokens': {
+    'tail': {
+      'id': 'tail',
+      'ids': [2, 3],
+      'tokens': ['</s>', '<unk>'],
+    },
+    'start': {
+      'id': 'start',
+      'ids': [0],
+      'tokens': ['<s>'],
+    },
+  },
+};
+
+void main() {
+  for (final mode in [
+    HfPrecompiledMode.grapheme,
+    HfPrecompiledMode.tokenizers0233,
+  ]) {
+    group(mode.name, () {
+      SentencePieceTokenizer load(_Json data) =>
+          HuggingFaceTokenizerLoader.fromMap(data, precompiledMode: mode);
+      test(
+        'preserves multi-ID suffix, pair placement and mask through snapshots and isolates',
+        () async {
+          final original = load({..._bpe(), 'post_processor': _template()});
+          for (final t in [
+            original,
+            TokenizerJsonLoader.fromJsonString(original.toJson()),
+          ]) {
+            expect(t.numSpecialTokensToAdd(), 2);
+            expect(t.numSpecialTokensToAdd(isPair: true), 4);
+            expect(t.encode('').ids, [2, 3]);
+            final e = t.encode('AB');
+            expect(e.ids, [1, 4, 2, 3]);
+            expect(e.tokens, ['A', 'B', '</s>', '<unk>']);
+            expect(e.offsets, [(0, 1), (1, 2), (0, 0), (0, 0)]);
+            expect(e.specialTokensMask, [0, 0, 1, 1]);
+            expect(e.wordIds, [0, 0, null, null]);
+            expect(t.encode('AB', addSpecialTokens: true).ids, e.ids);
+            expect(t.encode('AB', addSpecialTokens: false).ids, [1, 4]);
+            final pair = t.encodePair('A', 'B');
+            expect(pair.ids, [0, 1, 0, 4, 2, 3]);
+            expect(pair.typeIds, [0, 0, 1, 1, 1, 1]);
+            expect(pair.sequenceIds, [null, 0, null, 1, null, null]);
+            expect(pair.specialTokensMask, [1, 0, 1, 0, 1, 1]);
+            expect(pair.offsets, [
+              (0, 0),
+              (0, 1),
+              (0, 0),
+              (0, 1),
+              (0, 0),
+              (0, 0),
+            ]);
+            expect(t.encodePair('A', 'B', addSpecialTokens: false).typeIds, [
+              0,
+              1,
+            ]);
+            expect(t.encodePair('AAA', 'B', maxLength: 6).ids, [
+              0,
+              1,
+              0,
+              4,
+              2,
+              3,
+            ]);
+            final batch = await t.encodeBatchParallel(
+              List.filled(8, 'AB'),
+              numWorkers: 2,
+            );
+            for (final output in batch) {
+              expect(output.ids, e.ids);
+              expect(output.wordIds, e.wordIds);
+              expect(output.sequenceIds, e.sequenceIds);
+            }
+            t.enableTruncation(maxLength: 3);
+            expect(t.encode('AB').ids, [1, 2, 3]);
+          }
+        },
+      );
+      test(
+        'template references must resolve and have parallel IDs and spellings',
+        () {
+          for (final specials in [
+            {},
+            {
+              'tail': {
+                'ids': [2, 3],
+                'tokens': ['</s>'],
+              },
+            },
+          ]) {
+            expect(
+              () => load({
+                ..._bpe(),
+                'post_processor': {..._template(), 'special_tokens': specials},
+              }),
+              throwsFormatException,
+            );
+          }
+        },
+      );
+      test('explicit config overrides the HF post processor', () {
+        final t = HuggingFaceTokenizerLoader.fromMap(
+          {..._bpe(), 'post_processor': _template()},
+          precompiledMode: mode,
+          config: const SentencePieceConfig(),
+        );
+        expect(t.encode('A').ids, [1]);
+      });
+      test(
+        'ordered marker prefix and normalized matches preserve word indices',
+        () {
+          final t = load({
+            ..._bpe(),
+            'normalizer': {
+              'type': 'Sequence',
+              'normalizers': [
+                {'type': 'Prepend', 'prepend': '▁'},
+                {
+                  'type': 'Replace',
+                  'pattern': {'String': ' '},
+                  'content': '▁',
+                },
+              ],
+            },
+            'added_tokens': [
+              {'id': 0, 'content': '<s>', 'normalized': true, 'special': true},
+            ],
+          });
+          expect(t.normalizer.normalize(' A'), '▁▁A');
+          final e = t.encode(' <s> A');
+          expect(e.tokens, ['▁', '▁<s>', '▁', 'A']);
+          expect(e.ids, [5, 0, 5, 1]);
+          expect(e.wordIds, [0, 1, 2, 2]);
+          expect(e.offsets, [(0, 1), (0, 4), (4, 5), (5, 6)]);
+        },
+      );
+      test('unigram unknowns use normalized surface forms', () {
+        final t = load({
+          'model': {
+            'type': 'Unigram',
+            'unk_id': 0,
+            'vocab': [
+              ['<unk>', 0.0],
+              ['A', -1.0],
+            ],
+          },
+        });
+        final e = t.encode('A🫠한', addSpecialTokens: true);
+        expect(e.tokens, ['A', '🫠한']);
+        expect(e.ids, [1, 0]);
+        expect(e.offsets, [(0, 1), (1, 3)]);
+      });
+      test('wildcard excludes only LF and respects literal dots', () {
+        for (final pattern in [r'\.', '[.]', '.']) {
+          final t = load({
+            ..._bpe(),
+            'normalizer': {
+              'type': 'Replace',
+              'pattern': {'Regex': pattern},
+              'content': 'A',
+            },
+          });
+          final expected = pattern == '.' ? 'AA\nAAA' : 'A\r\n\u2028\u2029🫠';
+          for (final m in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+            expect(m.normalizer.normalize('.\r\n\u2028\u2029🫠'), expected);
+            expect(m.encode('.\r\n\u2028\u2029🫠').offsets, [
+              for (var i = 0; i < 6; i++) (i, i + 1),
+            ]);
+          }
+        }
+      });
+    });
+  }
+}

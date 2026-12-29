@@ -6,6 +6,7 @@ import '../encoding.dart';
 import 'algorithm/bpe_algorithm.dart';
 import 'algorithm/tokenization_algorithm.dart';
 import 'algorithm/unigram_algorithm.dart';
+import 'hf_template.dart';
 import 'literal_utf8.dart';
 import 'model/model_proto.dart';
 import 'model/sentencepiece_model.dart';
@@ -62,6 +63,8 @@ class SpTruncationConfig {
 
 /// Configuration for SentencePiece tokenizer.
 class SentencePieceConfig {
+  /// When present, the compiled HF template controls special-token placement.
+  final HfTemplate? hfTemplate;
   final bool addBosToken;
   final bool addEosToken;
   final int pairEosTokensBetweenSequences;
@@ -69,6 +72,7 @@ class SentencePieceConfig {
   final int pairSpecialTypeId;
 
   const SentencePieceConfig({
+    this.hfTemplate,
     this.addBosToken = false,
     this.addEosToken = false,
     this.pairEosTokensBetweenSequences = 1,
@@ -310,6 +314,10 @@ class SentencePieceTokenizer {
     bool? addEosToken,
     bool isPair = false,
   }) {
+    if (config.hfTemplate case final template?
+        when addBosToken == null && addEosToken == null) {
+      return template.count(isPair);
+    }
     var count = 0;
     final shouldAddBos = addBosToken ?? config.addBosToken;
     final shouldAddEos = addEosToken ?? config.addEosToken;
@@ -332,6 +340,12 @@ class SentencePieceTokenizer {
       );
     }
 
+    if (config.hfTemplate case final template?) {
+      final body = _encodeSequence(text, typeId: 0, sequenceId: 0);
+      return _applyPostProcessing(
+        template.apply(body, addSpecialTokens: addSpecialTokens ?? true),
+      );
+    }
     final shouldAddBos = addSpecialTokens ?? config.addBosToken;
     final shouldAddEos = addSpecialTokens ?? config.addEosToken;
 
@@ -479,7 +493,8 @@ class SentencePieceTokenizer {
 
   /// Encode a pair of sequences for tasks like question answering or NLI.
   ///
-  /// The first sequence gets typeId=0 and the second sequence gets the
+  /// An HF template controls the order and type IDs when configured.
+  /// Otherwise the first sequence gets typeId=0 and the second gets the
   /// configured pair type ID. Special tokens are handled according to config:
   /// - BOS token (if enabled) is added at the start
   /// - Configured EOS separators (if enabled) are added between sequences,
@@ -525,6 +540,11 @@ class SentencePieceTokenizer {
       numSpecialTokens += 1 + config.pairEosTokensBetweenSequences;
     }
 
+    final template = config.hfTemplate;
+    if (template != null) {
+      numSpecialTokens = addSpecialTokens == false ? 0 : template.count(true);
+    }
+
     // Encode both sequences without special tokens
     final savedPadding = _paddingConfig;
     final savedTruncation = _truncationConfig;
@@ -556,6 +576,17 @@ class SentencePieceTokenizer {
     } else {
       truncated1 = encoding1;
       truncated2 = encoding2;
+    }
+
+    if (template != null) {
+      return _applyPostProcessing(
+        template.apply(
+          truncated1,
+          b: truncated2,
+          addSpecialTokens: addSpecialTokens ?? true,
+        ),
+        applyTruncation: false,
+      );
     }
 
     // Build final encoding with special tokens
@@ -1079,13 +1110,20 @@ class SentencePieceTokenizer {
     }
     final result = <_TokenizedPiece>[];
     var cursor = 0;
+    final hf = _normalizer.matchNormalizedTokens;
+    int nextWord() => result.isEmpty ? 0 : result.last.wordId! + 1;
     void gap(int end) {
       if (cursor >= end) return;
       final part = String.fromCharCodes(chars, cursor, end);
+      final pieces = source == null
+          ? _normalizeSegment(part)
+          : _encodeNormalized(part, source.sublist(cursor, end));
       result.addAll(
-        source == null
-            ? _shiftTokenOffsets(_normalizeSegment(part), cursor)
-            : _encodeNormalized(part, source.sublist(cursor, end)),
+        _shiftTokenOffsets(
+          pieces,
+          source == null ? cursor : 0,
+          hf ? nextWord() : 0,
+        ),
       );
     }
 
@@ -1114,9 +1152,11 @@ class SentencePieceTokenizer {
       result.add(
         _TokenizedPiece(
           id: match.token.id,
-          token: match.token.content,
+          token: hf
+              ? String.fromCharCodes(chars, start, end)
+              : match.token.content,
           offset: offset,
-          wordId: null,
+          wordId: hf ? nextWord() : null,
         ),
       );
       cursor = end;
@@ -1133,11 +1173,17 @@ class SentencePieceTokenizer {
     final result = <_TokenizedPiece>[];
 
     for (final chunk in chunks) {
+      late final runes = chunk.text.runes.toList();
       void append(int id, int start, int end) {
         result.add(
           _TokenizedPiece(
             id: id,
-            token: vocab.idToPiece(id),
+            token:
+                _normalizer.matchNormalizedTokens &&
+                    _algorithm is UnigramAlgorithm &&
+                    vocab.isUnk(id)
+                ? String.fromCharCodes(runes, start, end)
+                : vocab.idToPiece(id),
             offset: _sourceOffset(
               chunk.alignment,
               start,
@@ -1145,7 +1191,8 @@ class SentencePieceTokenizer {
               leadingMarkerLength: chunk.leadingMarkerLength,
               includeLeadingMarker: chunk.includeLeadingMarker,
             ),
-            wordId: chunk.wordId,
+            wordId:
+                chunk.wordId ?? (_normalizer.matchNormalizedTokens ? 0 : null),
           ),
         );
       }
@@ -1162,7 +1209,7 @@ class SentencePieceTokenizer {
       }
 
       // Track the remaining bytes of each source rune for byte fallback.
-      final chars = chunk.text.runes.toList();
+      final chars = runes;
       var cursor = 0;
       var remainingBytes = 0;
       for (final id in algorithm.tokenize(chunk.text)) {
@@ -1199,14 +1246,16 @@ class SentencePieceTokenizer {
   List<_TokenizedPiece> _shiftTokenOffsets(
     List<_TokenizedPiece> pieces,
     int offset,
+    int wordOffset,
   ) {
+    if (offset == 0 && wordOffset == 0) return pieces;
     return [
       for (final piece in pieces)
         _TokenizedPiece(
           id: piece.id,
           token: piece.token,
           offset: (piece.offset.$1 + offset, piece.offset.$2 + offset),
-          wordId: piece.wordId,
+          wordId: piece.wordId == null ? null : piece.wordId! + wordOffset,
         ),
     ];
   }
@@ -1323,7 +1372,7 @@ class SentencePieceTokenizer {
 
   List<_TokenizedPiece> _normalizeSegment(String original) {
     final spec = _preTokenizer;
-    final ordered = _normalizer.operations.isNotEmpty;
+    final ordered = _normalizer.usesOrderedPipeline;
     final native =
         spec == null &&
         (_algorithm is UnigramAlgorithm || _normalizer.nativeBpe);
@@ -1351,7 +1400,7 @@ class SentencePieceTokenizer {
     List<(int, int)?> source,
   ) {
     final spec = _preTokenizer;
-    final ordered = _normalizer.operations.isNotEmpty;
+    final ordered = _normalizer.usesOrderedPipeline;
     late final chars = normalized.runes.toList();
     if (spec == null) {
       return [
@@ -1590,7 +1639,7 @@ class SentencePieceTokenizer {
       if (!includeLeadingMarker && i < leadingMarkerLength) continue;
       final span = alignment[i];
       if (span == null) continue;
-      final left = i < leadingMarkerLength && _normalizer.operations.isEmpty
+      final left = i < leadingMarkerLength && !_normalizer.usesOrderedPipeline
           ? span.$2 - 1
           : span.$1;
       if (first == null || left < first) first = left;

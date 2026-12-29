@@ -366,9 +366,10 @@ last input span on expansion. Native SentencePiece keeps its own boundaries.
 
 Reloading HF JSON now also applies standalone replacements and prepends that
 older loaders reduced to whitespace flags. Unicode regular expressions treat
-a supplementary character as one rune. These changes can alter IDs. The
-legacy Llama pair (prepend `▁`, then replace spaces with `▁`) still reuses
-leading whitespace. Old flag-only snapshots retain their behavior.
+a supplementary character as one rune. These changes can alter IDs. In
+compatible mode the legacy Llama pair (prepend `▁`, then replace spaces with
+`▁`) reuses leading whitespace. Both opt-in modes execute the two operations
+in order, even when the input starts with a space.
 
 #### Choosing Precompiled behavior
 
@@ -399,7 +400,17 @@ operations remain unsupported.
 
 In `tokenizers0233`, deleting the first control from `U+0001 A B` (three
 runes) gives A the span `[0, 1)`. Use one of the other modes for highlighting
-original text. Special-token templates are independent of this option.
+original text.
+
+Both opt-in modes use the model's `TemplateProcessing` instructions for
+single inputs and pairs, including repeated markers, multi-ID specials and
+type IDs. `addSpecialTokens: false` skips the special entries. An explicit
+`SentencePieceConfig` overrides the model template. With no post-processor,
+the loader inserts no special tokens. A missing normalizer means identity.
+These modes also preserve Unigram unknown text and number added tokens
+alongside pre-tokenizer segments. To migrate from older snapshots, reload
+the original HF file and save a fresh snapshot. Old snapshots may lack the
+template or the original sequence of normalization operations.
 
 For ordered HF normalizers, both opt-in modes match raw added tokens first,
 normalize each remaining segment once and match normalized added tokens
@@ -408,8 +419,9 @@ the model vocabulary. A spelling already in the base model remains usable.
 The default keeps the previous raw candidate search (up to 32 extra runes)
 and projects the selected matches onto their source spans. This preserves IDs
 but can differ from Python for anchored replacements and stripped whitespace.
-HF and Dart regular expression dialects can also differ, for example when
-matching a carriage return with a dot.
+The opt-in modes translate an unescaped regex dot outside character
+classes to match any rune except LF. Other regex dialect differences may
+remain.
 
 Install `tokenizers==0.23.3` and run `dart pub get`. Use the
 [NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json)
@@ -420,6 +432,18 @@ difference. Both opt-in checks fail on any difference in their test sets.
 python scripts/hf_normalizer_parity.py tokenizer.json
 python scripts/hf_normalizer_parity.py tokenizer.json --mode grapheme
 python scripts/hf_normalizer_parity.py tokenizer.json --mode tokenizers0233 --extended
+```
+
+For a strict comparison of full encodings, fetch the seven HF fixtures and
+supply the pinned NLLB file. The checker verifies file hashes and compares
+normalized text, IDs, offsets, tokens, type IDs, both masks, sequence IDs
+and word IDs. It exits with a failure on any difference. Running it with
+`--mode grapheme` also reports the intentional source offset differences
+after control deletions.
+
+```bash
+dart run tool/fixtures.dart fetch all
+python scripts/hf_encoding_parity.py tokenizer.json --report encodings.json
 ```
 
 Rebuild the generated Unicode table with `python scripts/generate_grapheme_table.py DIR`.

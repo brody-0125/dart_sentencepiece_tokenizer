@@ -19,8 +19,11 @@ class SpNormalizer {
   final PrecompiledCharsmap? _charsmap;
   final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
 
+  /// HF modes also treat a missing normalizer as an identity operation.
   bool get matchNormalizedTokens =>
-      operations.isNotEmpty && precompiledMode != HfPrecompiledMode.compatible;
+      precompiledMode != HfPrecompiledMode.compatible;
+  bool get usesOrderedPipeline =>
+      operations.isNotEmpty || matchNormalizedTokens;
 
   /// Ordered Hugging Face normalizer operations, when present.
   final List<NormalizerOperation> operations;
@@ -115,7 +118,7 @@ class SpNormalizer {
   String normalize(String text) {
     if (text.isEmpty) return text;
 
-    if (operations.isEmpty) return _normalizeNative(text, null);
+    if (!usesOrderedPipeline) return _normalizeNative(text, null);
     return _normalizeOrdered(text, null).$1;
   }
 
@@ -225,7 +228,7 @@ class SpNormalizer {
   /// Track source rune spans before escaping spaces.
   /// The synthetic prefix is anchored after any trimmed leading whitespace.
   (String, List<(int, int)?>) normalizeWithAlignment(String text) {
-    if (operations.isNotEmpty) {
+    if (usesOrderedPipeline) {
       final (result, spans) = _normalizeOrdered(text, [
         for (final (i, _) in text.runes.indexed) (i, i + 1),
       ]);
