@@ -231,6 +231,9 @@ class SpNormalizer {
     RegExp regex,
     String replacement,
   ) {
+    if (!regex.isUnicode && text.length != spans.length) {
+      return _replaceCodeUnits(text, spans, regex, replacement);
+    }
     // RegExp reports UTF-16 indices. Walk forward once, even for adjacent
     // matches and zero-width insertions around supplementary characters.
     final runes = text.runes.iterator;
@@ -257,6 +260,55 @@ class SpNormalizer {
     while (cursor < spans.length) {
       output.add(spans[cursor++]);
     }
+    return (result, output);
+  }
+
+  // A Dart code-unit match can split a surrogate pair, including when a
+  // zero-width match inserts text between its halves. Preserve the original
+  // String.replaceAll result. Both units point back to the same input rune.
+  (String, List<(int, int)?>) _replaceCodeUnits(
+    String text,
+    List<(int, int)?> spans,
+    RegExp regex,
+    String replacement,
+  ) {
+    final units = <(int, int)?>[];
+    for (final (i, rune) in text.runes.indexed) {
+      units.add(spans[i]);
+      if (rune > 0xffff) units.add(spans[i]);
+    }
+    final output = <(int, int)?>[];
+    var cursor = 0;
+    final result = text.replaceAllMapped(regex, (match) {
+      while (cursor < match.start) {
+        output.add(units[cursor++]);
+      }
+      cursor = match.end;
+      final anchor = cursor == 0 ? (0, 0) : units[cursor - 1];
+      for (var i = 0; i < replacement.length; i++) {
+        output.add(anchor);
+      }
+      return replacement;
+    });
+    if (cursor == 0 && output.isEmpty) return (text, spans);
+    while (cursor < units.length) {
+      output.add(units[cursor++]);
+    }
+    // Compact in place, including pairs reunited by a later deletion.
+    var unit = 0;
+    var count = 0;
+    for (final rune in result.runes) {
+      final first = output[unit++];
+      if (rune <= 0xffff) {
+        output[count++] = first;
+      } else {
+        final last = output[unit++];
+        output[count++] = first == null || last == null
+            ? first ?? last
+            : (first.$1, last.$2);
+      }
+    }
+    output.length = count;
     return (result, output);
   }
 

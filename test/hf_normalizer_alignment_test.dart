@@ -186,11 +186,33 @@ void main() {
     [(0, 1), (2, 3), (2, 3), (2, 3), (3, 4)],
   );
   check(
-    'a regex dot consumes a complete supplementary rune',
+    'an HF regex dot consumes a complete supplementary rune',
     [_map, _replace('^.', 'B')],
     '🫠A',
     'BA',
     [(0, 1), (1, 2)],
+    mode: HfCompatibilityMode.huggingFace,
+  );
+  check(
+    'dartDefault dot consumes one UTF-16 unit per match',
+    [_map, _replace('.', 'B')],
+    '🫠A',
+    'BBB',
+    [(0, 1), (0, 1), (1, 2)],
+  );
+  check(
+    'dartDefault keeps the unmatched half of a supplementary rune',
+    [_map, _replace('^.', 'B')],
+    '🫠A',
+    'B\udee0A',
+    [(0, 1), (0, 1), (1, 2)],
+  );
+  check(
+    'dartDefault insertion between surrogate halves preserves both spans',
+    [_map, _replace('A?', 'B')],
+    '🫠A',
+    'B\ud83eB\udee0BB',
+    [(0, 0), (0, 1), (0, 1), (0, 1), (1, 2), (1, 2)],
   );
   check(
     'prepend anchors after deletion',
