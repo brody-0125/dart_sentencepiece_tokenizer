@@ -19,7 +19,7 @@ List<Object> fields(Encoding e) => [
 Object encode(SentencePieceTokenizer tokenizer, List input) {
   final String x = input[0];
   final String? y = input[1];
-  final bool add = input[2];
+  final bool? add = input[2];
   try {
     final e = y == null
         ? tokenizer.encode(x, addSpecialTokens: add)

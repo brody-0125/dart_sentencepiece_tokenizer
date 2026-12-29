@@ -10,7 +10,7 @@ RegExp compileReplacePattern(String pattern, HfCompatibilityMode mode) =>
 // Unicode line separators. Use Unicode whitespace even inside classes.
 // Read escape pairs atomically so a literal backslash stays literal.
 String translateHfRegex(String pattern) {
-  if (!pattern.contains('.') && !pattern.contains('\\')) return pattern;
+  const word = r'\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\xb2\xb3\xb9\xbc-\xbe';
   var inClass = false;
   final result = StringBuffer();
   for (var i = 0; i < pattern.length; i++) {
@@ -24,6 +24,14 @@ String translateHfRegex(String pattern) {
           // ECMAScript Unicode mode rejects these identity escapes.
           // Hex escapes also remain literal inside character classes.
           result.write(r'\x' + escaped.codeUnitAt(0).toRadixString(16));
+        case 'w':
+          result.write(inClass ? word : '[$word]');
+        case 'W' when !inClass:
+          result.write('[^$word]');
+        case 'd':
+          result.write(r'\p{Nd}');
+        case 'D':
+          result.write(r'\P{Nd}');
         case 's':
           result.write(r'\p{White_Space}');
         case 'S':
@@ -37,7 +45,18 @@ String translateHfRegex(String pattern) {
     }
     if (c == '[') inClass = true;
     if (c == ']') inClass = false;
-    result.write(c == '.' && !inClass ? r'[^\n]' : c);
+    // HF line anchors use LF alone. A trailing LF does not begin
+    // another line, but it does give '$' two distinct positions.
+    result.write(
+      inClass
+          ? c
+          : switch (c) {
+              '.' => r'[^\n]',
+              '^' => r'(?:^|(?<=\n)(?!$))',
+              r'$' => r'(?=\n|$)',
+              _ => c,
+            },
+    );
   }
   return result.toString();
 }

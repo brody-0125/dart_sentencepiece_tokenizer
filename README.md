@@ -368,7 +368,10 @@ When loading HF JSON, `dartDefault` keeps the 1.4.4 whitespace flags for
 pipelines without Precompiled. Standalone replacements and prepends run in
 order in `huggingFace` mode. For example, the default Llama prefix reuses a
 leading space. HF mode prepends a marker and replaces every space separately.
-Ordered regular expressions treat a supplementary character as one rune.
+In ordered replacements, the default uses Dart's UTF-16 regular expressions.
+A dot can match each half of an emoji, and both halves keep the same source
+rune span. A partial match can leave an unpaired surrogate in the output.
+HF mode treats the supplementary character as one rune.
 
 #### Choosing HF encoding and offset behavior
 
@@ -426,7 +429,20 @@ and projects the selected matches onto their source spans. This preserves IDs
 but can differ from Python for anchored replacements and stripped whitespace.
 In HF mode, whitespace splitting, stripping and regex `\s` and `\S` follow
 the Unicode White_Space property. An unescaped regex dot outside character
-classes matches any rune except LF. Other regex dialect differences may remain.
+classes matches any rune except LF. Line anchors follow LF boundaries.
+The loader translates common Unicode word and digit classes and literal
+punctuation escapes. An empty match immediately following a nonempty match
+does not insert another replacement. This translation covers the tested
+patterns. Other regex dialect differences can remain, including complex
+character classes and word boundaries.
+
+In HF mode, Metaspace applies `always`, `first` or `never` to each segment
+after whitespace splitting. `first` requires a segment anchored at input
+offset zero, even after deletions or added tokens. The matcher checks
+`single_word` after selecting the longest literal. Rejection leaves that
+span for ordinary tokenization. With fixed padding, HF rounds the target
+to the requested multiple once. A longer encoding keeps its actual length.
+The Dart default still rounds a longer single encoding to a multiple.
 
 HF mode truncates before applying the template. Left truncation keeps
 the suffix. For longest-first pair truncation, the originally longer input
@@ -445,12 +461,14 @@ value and the old `hf_precompiled_mode` field. New snapshots write
 `hf_compatibility_mode` and `offset_policy` and omit default values.
 Unknown values and mixed schemas throw `FormatException`. Older readers may
 ignore the new fields. Keep the old snapshots for rollback. For snapshots
-missing templates or ordered operations, reload the original HF file.
+missing templates, ordered operations or the Metaspace `prefix_first_only`
+flag, reload the original HF file to recover the corresponding settings.
+Reload the source file to apply newer translations of HF regex patterns.
 
 Install `tokenizers==0.23.3` and run `dart pub get`. Use the
 [NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json)
 for the Python checks. The default normalizer check permits the recorded
-Hangul and flag-only differences against exact default goldens. The extended
+Hangul, flag-only and UTF-16 dot differences against exact default goldens. The extended
 comparison requires both HF settings.
 
 ```bash
@@ -472,13 +490,16 @@ python scripts/hf_encoding_parity.py tokenizer.json --compatibility-mode hugging
 python scripts/hf_encoding_parity.py tokenizer.json --boundaries
 python scripts/hf_settings_parity.py
 python scripts/hf_default_compatibility.py tokenizer.json
+python scripts/hf_edge_parity.py tokenizer.json
 ```
 
 The boundary run adds disjoint Unicode inputs. The settings run compares
 single and pair encodings, expected errors and snapshot round trips. The
 default regression check hashes ordered inputs and all output fields except
-offsets against develop commit `46f81c3`. The comparison covers the pinned
-fixtures and inputs only.
+offsets against develop commit `46f81c3`. The edge check uses the same
+commit's ID digest for 1,550 small BPE examples. It also compares the
+nine HF fields against Python, checks single-item HF batches and verifies
+snapshot round trips. These checks cover the pinned fixtures and inputs only.
 
 Rebuild the generated Unicode table with `python scripts/generate_grapheme_table.py DIR`.
 Place the three pinned UCD files listed in the generator in that directory.

@@ -76,6 +76,42 @@ void main() {
     expect(t.normalizer.normalize('BC-\\-\x07'), 'XXXYZ');
   });
 
+  test('HF word, digit and escaped character classes are Unicode aware', () {
+    for (final (pattern, input, expected) in [
+      (r'\w+', '한́_١!', 'B!'),
+      (r'[\w.]', '한. A', 'BB B'),
+      (r'\W', '한 ١', '한B١'),
+      (r'\d', '한١９', '한BB'),
+      (r'\D', '한١９', 'B١９'),
+      (r'[\^$]', r'A^$B', 'ABBB'),
+      (r'\\w', r'\w한', 'B한'),
+      (r'^', 'A\nB\n', 'BA\nBB\n'),
+      (r'$', 'A\nB\n', 'AB\nBB\nB'),
+      (r'^', 'A\rB\u2028C', 'BA\rB\u2028C'),
+      (r'A*', 'AB', 'BBB'),
+      (r'A?', 'AA', 'BB'),
+    ]) {
+      final t = _model([
+        _replace(pattern, 'B'),
+      ], mode: HfCompatibilityMode.huggingFace);
+      for (final tokenizer in [
+        t,
+        TokenizerJsonLoader.fromJsonString(t.toJson()),
+      ]) {
+        expect(
+          tokenizer.normalizer.normalize(input),
+          expected,
+          reason: pattern,
+        );
+        final (text, spans) = tokenizer.normalizer.normalizeWithAlignment(
+          input,
+        );
+        expect(text, expected, reason: pattern);
+        expect(spans.length, text.runes.length, reason: pattern);
+      }
+    }
+  });
+
   // Independent goldens for the surviving rune indices in issue #78.
   const inputs = ['AA', '🫠AA', 'BAAB', 'A🫠A', 'A', ''];
   const survivors = <String, List<List<int>>>{

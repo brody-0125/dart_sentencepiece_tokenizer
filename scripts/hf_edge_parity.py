@@ -110,7 +110,7 @@ def main():
     pre = json.loads(args.nllb.read_text())["normalizer"]["normalizers"][0]
     specs, rows = [], []
     for i, (t, texts) in enumerate(groups(pre)):
-        specs.append({"spec": json.loads(t.to_str()), "inputs": [[x, None, True] for x in texts]})
+        specs.append({"spec": json.loads(t.to_str()), "inputs": [[x, None, None] for x in texts]})
         for x in texts:
             e = t.encode(x)
             rows.append((i, x, [t.normalizer.normalize_str(x) if t.normalizer else x,
@@ -126,9 +126,11 @@ def main():
         def run(mode):
             return [json.loads(line) for line in subprocess.check_output(cmd + [mode]).splitlines()]
 
+        # A null addSpecialTokens uses the model defaults, as in the
+        # original develop oracle. Passing true forces BOS/EOS in Dart.
         ids = [row[1] for row in run("dartDefault")]
         digest = hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
-        print(f"dartDefault: {len(ids)} rows, develop ID digest {digest}")
+        print(f"dartDefault: {len(ids)} rows, ID digest {digest}")
         diffs = [(i, x, [k for k in range(9) if ref[k] != got[k]])
                  for (i, x, ref), got in zip(rows, run("huggingFace"), strict=True) if ref != got]
         print(f"HF: {len(rows) - len(diffs)}/{len(rows)} exact, first differences: {diffs[:10]}")

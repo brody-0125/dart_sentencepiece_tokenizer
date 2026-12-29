@@ -213,7 +213,7 @@ class SpNormalizer {
             pattern,
             compatibilityMode,
           );
-          if (spans == null) {
+          if (spans == null && !matchNormalizedTokens) {
             text = text.replaceAll(regex, replacement);
           } else {
             (text, spans) = _replace(text, spans, regex, replacement);
@@ -227,23 +227,33 @@ class SpNormalizer {
     return (text, spans);
   }
 
-  (String, List<(int, int)?>) _replace(
+  (String, List<(int, int)?>?) _replace(
     String text,
-    List<(int, int)?> spans,
+    List<(int, int)?>? spans,
     RegExp regex,
     String replacement,
   ) {
-    if (!regex.isUnicode && text.length != spans.length) {
+    if (!regex.isUnicode && spans != null && text.length != spans.length) {
       return _replaceCodeUnits(text, spans, regex, replacement);
     }
     // RegExp reports UTF-16 indices. Walk forward once, even for adjacent
     // matches and zero-width insertions around supplementary characters.
-    final runes = text.runes.iterator;
+    late final runes = text.runes.iterator;
     var unit = 0;
     var cursor = 0;
-    final output = <(int, int)?>[];
-    final count = replacement.runes.length;
+    var previousEnd = -1;
+    late final output = <(int, int)?>[];
+    late final count = replacement.runes.length;
     final result = text.replaceAllMapped(regex, (match) {
+      // Oniguruma suppresses an empty match immediately after a nonempty
+      // match. Keep text-only normalization and source projection in sync.
+      if (regex.isUnicode &&
+          match.start == previousEnd &&
+          match.start == match.end) {
+        return '';
+      }
+      previousEnd = match.end;
+      if (spans == null) return replacement;
       while (unit < match.end) {
         runes.moveNext();
         if (unit < match.start) output.add(spans[cursor]);
@@ -258,6 +268,7 @@ class SpNormalizer {
       }
       return replacement;
     });
+    if (spans == null) return (result, null);
     if (cursor == 0 && output.isEmpty) return (text, spans);
     while (cursor < spans.length) {
       output.add(spans[cursor++]);

@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HF mode handles Unicode whitespace, normalized added tokens, pair
   truncation direction, repeated sequences and special-token templates.
   Changing the compatibility mode can change token IDs.
+- Preserved default UTF-16 regular expression behavior for ordered
+  replacements and older snapshots. HF mode now handles Metaspace
+  prefix policies, overlapping added tokens, fixed padding with a
+  multiple, and additional Unicode and zero-width regex cases.
 
 ## [1.4.4] - 2026-12-28
 
