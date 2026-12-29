@@ -1379,6 +1379,16 @@ class SentencePieceTokenizer {
     List<int> contentChars,
   ) {
     if (start >= chars.length) return null;
+    final width = _normalizer.rawProbeLength(chars[start], contentChars.length);
+    if (width != null) {
+      final end = start + width;
+      if (width <= 0 || end > chars.length) return null;
+      final candidate = String.fromCharCodes(chars, start, end);
+      return _normalizer.normalize(candidate) ==
+              String.fromCharCodes(contentChars)
+          ? end
+          : null;
+    }
     final maxLength = contentChars.length + 32;
     final endLimit = start + maxLength < chars.length
         ? start + maxLength
