@@ -161,11 +161,11 @@ class SpNormalizer {
         : normalizedLength;
   }
 
-  bool mayStartWith(List<int> input, int start, int end, int first) {
-    if (first > 0x7f || input[start] == first) return true;
+  bool mayStartWith(List<int> input, int start, int end, List<int> target) {
+    if (target.first > 0x7f) return true;
     return _prefixProbe?.mayStartWithAscii(
           String.fromCharCodes(input, start, end),
-          first,
+          target,
         ) ??
         true;
   }

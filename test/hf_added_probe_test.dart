@@ -112,4 +112,44 @@ void main() {
       expect(t.encode('A  XB  Z', addSpecialTokens: false).ids, [4, 8, 5, 10]);
     });
   }
+
+  test('a longer trie hit must not shadow a shorter normalized match', () {
+    final t = _tokenizer(
+      [
+        {'content': '<x', 'normalized': true},
+        {'content': ' y', 'normalized': true},
+      ],
+      ops: [
+        {
+          'type': 'Precompiled',
+          'precompiled_charsmap': base64Encode(
+            buildPrecompiledCharsmapBlob({
+              'Q': '<',
+              '＜': '<',
+              'p': 'x',
+              'pq': 'z',
+              'R': '<x',
+              'S': '  y',
+              '\x01': '',
+            }),
+          ),
+        },
+        {
+          'type': 'Replace',
+          'pattern': {'Regex': ' +'},
+          'content': ' ',
+        },
+      ],
+    );
+    for (final text in ['<pq', 'Qpq', '＜pq', 'R', '\x01＜x', '<\x01x']) {
+      expect(
+        t.encode(text, addSpecialTokens: false).ids.first,
+        4,
+        reason: text,
+      );
+    }
+    expect(t.encode('S', addSpecialTokens: false).ids, [5]);
+    expect(t.encode('<\x01z', addSpecialTokens: false).ids, isNot(contains(4)));
+    expect(t.encode('\x01' * 8, addSpecialTokens: false).ids, isEmpty);
+  });
 }

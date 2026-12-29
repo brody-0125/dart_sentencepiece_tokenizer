@@ -1461,7 +1461,7 @@ class SentencePieceTokenizer {
     final endLimit = start + maxLength < chars.length
         ? start + maxLength
         : chars.length;
-    if (!_normalizer.mayStartWith(chars, start, endLimit, contentChars.first)) {
+    if (!_normalizer.mayStartWith(chars, start, endLimit, contentChars)) {
       return null;
     }
     final content = String.fromCharCodes(contentChars);
