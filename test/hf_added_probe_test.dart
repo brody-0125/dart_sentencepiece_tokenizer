@@ -80,29 +80,39 @@ void main() {
   });
 
   for (final mode in HfCompatibilityMode.values) {
-    test('${mode.name} preserves ties and longest matches across buckets', () {
-      const literal = {'content': ' X'};
-      const strip = {'content': 'X', 'lstrip': true};
-      for (final reverse in [false, true]) {
-        final t = _tokenizer([
-          if (reverse) ...[strip, literal] else ...[literal, strip],
-          {'content': '🫠'},
-          {'content': '🫠X'},
-          {'content': 'AX'},
-        ], mode: mode);
-        for (final model in [
-          t,
-          TokenizerJsonLoader.fromJsonString(t.toJson()),
-        ]) {
-          final e = model.encode(' X🫠XAX', addSpecialTokens: false);
-          expect(e.ids, [4, 7, 8]);
-          expect(e.offsets, [(0, 2), (2, 4), (4, 6)]);
-          expect(model.encode('   X', addSpecialTokens: false).ids, [
-            reverse ? 4 : 5,
-          ]);
+    test(
+      '${mode.name} selects literal and stripped candidates across buckets',
+      () {
+        const literal = {'content': ' X'};
+        const strip = {'content': 'X', 'lstrip': true};
+        for (final reverse in [false, true]) {
+          final t = _tokenizer([
+            if (reverse) ...[strip, literal] else ...[literal, strip],
+            {'content': '🫠'},
+            {'content': '🫠X'},
+            {'content': 'AX'},
+          ], mode: mode);
+          for (final model in [
+            t,
+            TokenizerJsonLoader.fromJsonString(t.toJson()),
+          ]) {
+            final e = model.encode(' X🫠XAX', addSpecialTokens: false);
+            // Python tokenizers 0.23.3 picks the literal ' X' before
+            // applying lstrip. The default compares stripped extents and
+            // breaks equal-length ties by declaration order.
+            final hf = mode == HfCompatibilityMode.huggingFace;
+            final literalId = reverse ? 5 : 4;
+            final stripId = reverse ? 4 : 5;
+            expect(e.ids, [hf ? literalId : 4, 7, 8]);
+            expect(e.offsets, [(0, 2), (2, 4), (4, 6)]);
+            final spaces = model.encode('   X', addSpecialTokens: false);
+            expect(spaces.ids, hf ? [0, 0, literalId] : [stripId]);
+            expect(spaces.offsets, hf ? [(0, 1), (1, 2), (2, 4)] : [(0, 4)]);
+            expect(model.encode('X', addSpecialTokens: false).ids, [stripId]);
+          }
         }
-      }
-    });
+      },
+    );
 
     test('${mode.name} bounds fallback replication without dropping rules', () {
       final t = _tokenizer([
