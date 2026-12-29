@@ -44,8 +44,12 @@ void main(List<String> args) {
       compatibilityMode: HfCompatibilityMode.huggingFace,
       offsetPolicy: OffsetPolicy.huggingFace,
     );
+    final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
     for (final input in group['inputs']) {
       final result = jsonEncode(encode(t, input));
+      if (result != jsonEncode(encode(restored, input))) {
+        throw StateError('Snapshot changed the encoding for $input');
+      }
       stdout.writeln(result);
     }
   }

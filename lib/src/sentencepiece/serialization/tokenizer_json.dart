@@ -8,7 +8,7 @@ import '../sentencepiece_tokenizer.dart';
 import 'huggingface_json.dart';
 
 /// JSON schema version for tokenizer serialization.
-const String kTokenizerJsonVersion = '1.0';
+const String kTokenizerJsonVersion = '1.1';
 
 /// JSON serialization extension for SentencePieceTokenizer.
 extension SentencePieceTokenizerJson on SentencePieceTokenizer {
@@ -46,6 +46,22 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
     return {
       'version': kTokenizerJsonVersion,
       'model_type': modelType.name,
+      if (padding case final pad?)
+        'padding': {
+          'direction': pad.direction.name,
+          if (pad.length != null) 'length': pad.length,
+          if (pad.padToMultipleOf != null)
+            'pad_to_multiple_of': pad.padToMultipleOf,
+          if (pad.padTokenId != null) 'pad_id': pad.padTokenId,
+          if (pad.padToken != null) 'pad_token': pad.padToken,
+          'pad_type_id': pad.padTypeId,
+        },
+      if (truncation case final limit?)
+        'truncation': {
+          'direction': limit.direction.name,
+          'max_length': limit.maxLength,
+          'strategy': limit.strategy.name,
+        },
       'vocab': {
         'pieces': vocab.pieces,
         'scores': vocab.scores.toList(),
@@ -223,9 +239,13 @@ class TokenizerJsonLoader {
     }
 
     // Validate version
-    final version = data['version'] as String?;
+    final version = data['version'];
     if (version == null) {
       throw const FormatException('Missing version in tokenizer JSON');
+    }
+
+    if (version != '1.0' && version != kTokenizerJsonVersion) {
+      throw FormatException('Unsupported snapshot version: $version');
     }
 
     // Parse model type
@@ -491,6 +511,75 @@ class TokenizerJsonLoader {
             tokenizer.normalizer.matchNormalizedTokens && ruleIds.contains(id),
       );
     }
+    if (version == kTokenizerJsonVersion) {
+      _restoreSettings(tokenizer, data);
+    }
     return tokenizer;
+  }
+
+  static void _restoreSettings(
+    SentencePieceTokenizer tokenizer,
+    Map<String, dynamic> data,
+  ) {
+    T enumField<T extends Enum>(Object? value, List<T> choices, String key) =>
+        choices.firstWhere(
+          (e) => e.name == value,
+          orElse: () => throw FormatException('Invalid $key: $value'),
+        );
+
+    int? number(
+      Map<String, dynamic> section,
+      String key, {
+      int min = 0,
+      int? max,
+    }) {
+      if (!section.containsKey(key)) return null;
+      final value = section[key];
+      if (value is! int || value < min || (max != null && value > max)) {
+        throw FormatException('Invalid $key: $value');
+      }
+      return value;
+    }
+
+    final pad = data['padding'];
+    if (pad != null) {
+      if (pad is! Map<String, dynamic> ||
+          (pad['pad_token'] != null && pad['pad_token'] is! String)) {
+        throw const FormatException('Invalid snapshot padding');
+      }
+      tokenizer.enablePadding(
+        direction: enumField(
+          pad['direction'],
+          SpPaddingDirection.values,
+          'padding.direction',
+        ),
+        length: number(pad, 'length'),
+        padToMultipleOf: number(pad, 'pad_to_multiple_of', min: 1),
+        padTokenId: number(pad, 'pad_id', max: 0x7fffffff),
+        padToken: pad['pad_token'] as String?,
+        padTypeId: number(pad, 'pad_type_id', max: 255) ?? 0,
+      );
+    }
+    final limit = data['truncation'];
+    if (limit != null) {
+      if (limit is! Map<String, dynamic>) {
+        throw const FormatException('Invalid snapshot truncation');
+      }
+      tokenizer.enableTruncation(
+        maxLength:
+            number(limit, 'max_length') ??
+            (throw const FormatException('Missing max_length')),
+        direction: enumField(
+          limit['direction'],
+          SpTruncationDirection.values,
+          'truncation.direction',
+        ),
+        strategy: enumField(
+          limit['strategy'],
+          TruncationStrategy.values,
+          'truncation.strategy',
+        ),
+      );
+    }
   }
 }

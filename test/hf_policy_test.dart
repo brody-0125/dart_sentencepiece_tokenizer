@@ -203,6 +203,7 @@ void main() {
         offsetPolicy: policy,
       );
       final data = jsonDecode(oldCall.toJson()) as _Json;
+      data['version'] = '1.0';
       (data['normalizer'] as Map)
         ..remove('hf_compatibility_mode')
         ..remove('offset_policy')
@@ -230,6 +231,82 @@ void main() {
       isFalse,
     );
   });
+  test(
+    'snapshot 1.1 restores runtime settings, dynamic padding and disabled options',
+    () async {
+      final t =
+          HuggingFaceTokenizerLoader.fromMap(
+              _spec,
+              compatibilityMode: _hf,
+              offsetPolicy: _edits,
+            )
+            ..enablePadding(
+              direction: SpPaddingDirection.left,
+              padToMultipleOf: 4,
+              padTokenId: 42,
+              padToken: '<P>',
+              padTypeId: 7,
+            )
+            ..enableTruncation(
+              maxLength: 3,
+              direction: SpTruncationDirection.left,
+              strategy: TruncationStrategy.onlyFirst,
+            );
+      final r = TokenizerJsonLoader.fromJsonString(t.toJson());
+      expect(jsonDecode(t.toJson())['version'], '1.1');
+      expect(r.toJson(), t.toJson());
+      expect(r.padding?.length, isNull);
+      expect(r.truncation?.strategy, TruncationStrategy.onlyFirst);
+      _same(t.encodePair('AAA', 'A'), r.encodePair('AAA', 'A'));
+      final workers = await r.encodeBatchParallel(_inputs, numWorkers: 2);
+      for (final (i, e) in t.encodeBatch(_inputs).indexed) {
+        _same(e, workers[i]);
+      }
+      r
+        ..noPadding()
+        ..noTruncation();
+      final cleared = TokenizerJsonLoader.fromJsonString(r.toJson());
+      expect(cleared.padding, isNull);
+      expect(cleared.truncation, isNull);
+    },
+  );
+  test('reject invalid settings and unknown schema versions', () {
+    for (final change in [
+      {'version': '2.0'},
+      {
+        'padding': {'direction': 'right', 'pad_to_multiple_of': 0},
+      },
+      {
+        'padding': {'direction': 'center'},
+      },
+      {
+        'padding': {'direction': 'left', 'pad_type_id': 256},
+      },
+      {
+        'truncation': {
+          'max_length': -1,
+          'direction': 'left',
+          'strategy': 'onlyFirst',
+        },
+      },
+      {
+        'truncation': {
+          'max_length': 2,
+          'direction': 'right',
+          'strategy': 'future',
+        },
+      },
+    ]) {
+      final data =
+          jsonDecode(HuggingFaceTokenizerLoader.fromMap(_spec).toJson())
+              as _Json;
+      data.addAll(change);
+      expect(
+        () => TokenizerJsonLoader.fromJsonString(jsonEncode(data)),
+        throwsFormatException,
+      );
+    }
+  });
   test('reject mixed inputs and malformed snapshots', () {
     for (final usePolicy in [true, false]) {
       expect(
@@ -252,6 +329,7 @@ void main() {
       final data = jsonDecode(
         HuggingFaceTokenizerLoader.fromMap(_spec).toJson(),
       );
+      data['version'] = '1.0';
       (data['normalizer'] as Map).addAll(fields);
       expect(
         () => TokenizerJsonLoader.fromJsonString(jsonEncode(data)),
