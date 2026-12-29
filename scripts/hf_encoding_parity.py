@@ -12,7 +12,7 @@ import tempfile
 
 import tokenizers
 
-from hf_normalizer_parity import SHA
+from hf_normalizer_parity import SHA, parse_options
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("normalized", "ids", "offsets", "tokens", "type_ids", "special_tokens_mask",
@@ -63,9 +63,8 @@ def models(nllb):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nllb", type=Path)
-    parser.add_argument("--mode", choices=["tokenizers0233", "grapheme"], default="tokenizers0233")
     parser.add_argument("--report", type=Path)
-    args = parser.parse_args()
+    args, mode, policy = parse_options(parser, default="tokenizers0233")
     if tokenizers.__version__ != "0.23.3":
         raise SystemExit("Install tokenizers==0.23.3")
     inputs = list(cases())
@@ -76,7 +75,7 @@ def main():
         file = Path(tmp) / "cases.json"
         file.write_text(json.dumps(inputs))
         driver = Path(__file__).with_name("check_hf_encoding.dart")
-        output = subprocess.check_output(["dart", str(driver), args.mode, str(file),
+        output = subprocess.check_output(["dart", str(driver), f"{mode}/{policy}", str(file),
                                           *(str(path) for _, path in fixtures)])
     # Split only on LF. U+2028 and U+2029 are valid input data.
     lines = output.decode("utf-8").rstrip("\n").split("\n")

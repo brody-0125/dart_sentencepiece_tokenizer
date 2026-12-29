@@ -12,16 +12,28 @@ class SpNormalizer {
   final bool removeExtraWhitespaces;
   final bool escapeWhitespaces;
   final String normalizerName;
-  final HfPrecompiledMode precompiledMode;
+  final HfCompatibilityMode compatibilityMode;
+  final OffsetPolicy offsetPolicy;
   final bool _nativeUnigram;
   final bool nativeBpe;
   final bool treatWhitespaceAsSuffix;
   final PrecompiledCharsmap? _charsmap;
   final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
 
+  /// The old presets cannot express legacy matching with HF offsets.
+  /// Read [compatibilityMode] and [offsetPolicy] for all four combinations.
+  HfPrecompiledMode get precompiledMode => HfPrecompiledMode.values.firstWhere(
+    (m) =>
+        m.compatibilityMode == compatibilityMode &&
+        m.offsetPolicy == offsetPolicy,
+    orElse: () => throw UnsupportedError(
+      'No old preset for legacy matching with HF offsets',
+    ),
+  );
+
   /// HF modes also treat a missing normalizer as an identity operation.
   bool get matchNormalizedTokens =>
-      precompiledMode != HfPrecompiledMode.compatible;
+      compatibilityMode == HfCompatibilityMode.huggingFace;
   bool get usesOrderedPipeline =>
       operations.isNotEmpty || matchNormalizedTokens;
 
@@ -35,7 +47,8 @@ class SpNormalizer {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.normalizerName = '',
-    this.precompiledMode = HfPrecompiledMode.compatible,
+    this.compatibilityMode = HfCompatibilityMode.legacy,
+    this.offsetPolicy = OffsetPolicy.original,
     bool nativeUnigram = false,
     this.nativeBpe = false,
     this.treatWhitespaceAsSuffix = false,
@@ -71,7 +84,8 @@ class SpNormalizer {
       removeExtraWhitespaces: spec.removeExtraWhitespaces,
       escapeWhitespaces: spec.escapeWhitespaces,
       normalizerName: spec.name,
-      precompiledMode: spec.precompiledMode,
+      compatibilityMode: spec.compatibilityMode,
+      offsetPolicy: spec.offsetPolicy,
       nativeUnigram: nativeUnigram,
       nativeBpe: nativeBpe,
       treatWhitespaceAsSuffix: treatWhitespaceAsSuffix,
@@ -134,7 +148,7 @@ class SpNormalizer {
         case 'Precompiled':
           final output = spans == null ? null : <(int, int)?>[];
           final map = _compiledOperations[i]!;
-          if (precompiledMode == HfPrecompiledMode.compatible) {
+          if (compatibilityMode == HfCompatibilityMode.legacy) {
             final next = i + 1 < operations.length ? operations[i + 1] : null;
             // Only share a CRLF anchor when both mapped spaces will be
             // collapsed by the very next step. Keep all model input intact.
@@ -142,6 +156,7 @@ class SpNormalizer {
               text,
               alignment: output,
               hfSource: spans,
+              referenceOffsets: offsetPolicy == OffsetPolicy.huggingFace,
               foldCrLf:
                   next?.type == 'Replace' &&
                   next!.replacement == ' ' &&
@@ -152,8 +167,7 @@ class SpNormalizer {
               text,
               alignment: output,
               source: spans,
-              referenceOffsets:
-                  precompiledMode == HfPrecompiledMode.tokenizers0233,
+              referenceOffsets: offsetPolicy == OffsetPolicy.huggingFace,
             );
           }
           spans = output;

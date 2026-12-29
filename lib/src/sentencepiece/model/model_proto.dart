@@ -131,18 +131,35 @@ class TrainerSpec {
   String toString() => 'TrainerSpec(type: $modelType, vocab: $vocabSize)';
 }
 
-/// HF pipeline behavior. The two opt-in modes apply ordered normalization,
-/// HF added-token matching and the model's special-token templates.
+/// Controls HF text processing, added tokens and special-token templates.
+enum HfCompatibilityMode {
+  /// Retain the previous Dart pipeline and its token IDs.
+  legacy,
+
+  /// Honor the HF ordered pipeline and model template.
+  huggingFace,
+}
+
+/// How Precompiled edits project onto original, half-open rune offsets.
+/// Changing this setting never changes the text or token IDs.
+enum OffsetPolicy {
+  /// Follow the actual source position of surviving runes.
+  original,
+
+  /// Replay HF edit accounting, including its leading-deletion behavior.
+  huggingFace,
+}
+
+/// Compatibility presets for older callers and snapshots.
+/// New callers should choose [HfCompatibilityMode] and [OffsetPolicy] directly.
 enum HfPrecompiledMode {
-  /// Preserve existing Dart token IDs and track surviving source runes.
-  compatible,
+  compatible(HfCompatibilityMode.legacy, OffsetPolicy.original),
+  grapheme(HfCompatibilityMode.huggingFace, OffsetPolicy.original),
+  tokenizers0233(HfCompatibilityMode.huggingFace, OffsetPolicy.huggingFace);
 
-  /// Use HF grapheme matching and retain actual source positions.
-  grapheme,
-
-  /// Also emulate tokenizers 0.23.3's edit accounting. Leading deletions
-  /// can produce offsets that point at deleted input.
-  tokenizers0233,
+  const HfPrecompiledMode(this.compatibilityMode, this.offsetPolicy);
+  final HfCompatibilityMode compatibilityMode;
+  final OffsetPolicy offsetPolicy;
 }
 
 /// Normalization specification from the model.
@@ -153,7 +170,8 @@ class NormalizerSpec {
   final bool removeExtraWhitespaces;
   final bool escapeWhitespaces;
   final List<NormalizerOperation> operations;
-  final HfPrecompiledMode precompiledMode;
+  final HfCompatibilityMode compatibilityMode;
+  final OffsetPolicy offsetPolicy;
 
   const NormalizerSpec({
     this.name = '',
@@ -162,7 +180,8 @@ class NormalizerSpec {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.operations = const [],
-    this.precompiledMode = HfPrecompiledMode.compatible,
+    this.compatibilityMode = HfCompatibilityMode.legacy,
+    this.offsetPolicy = OffsetPolicy.original,
   });
 
   @override

@@ -104,17 +104,32 @@ def boundaries(pre):
     yield tiny("composed-edits", texts, [replace("^A"), pre, replace("B", "A🫠"), pre])
 
 
+def parse_options(parser, *, default):
+    presets = {"compatible": ("legacy", "original"), "grapheme": ("huggingFace", "original"),
+               "tokenizers0233": ("huggingFace", "huggingFace")}
+    parser.add_argument("--mode", choices=presets, help="V4 preset, mutually exclusive with split options")
+    parser.add_argument("--compatibility-mode", choices=["legacy", "huggingFace"])
+    parser.add_argument("--offset-policy", choices=["original", "huggingFace"])
+    args = parser.parse_args()
+    if args.mode is not None and (args.compatibility_mode or args.offset_policy):
+        parser.error("Choose either --mode or separate pipeline and offset settings")
+    if args.compatibility_mode or args.offset_policy:
+        mode = args.compatibility_mode or "legacy"
+        policy = args.offset_policy or "original"
+    else:
+        mode, policy = presets[args.mode or default]
+    return args, mode, policy
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nllb", type=Path)
     parser.add_argument("--report", type=Path)
-    parser.add_argument("--mode", choices=["compatible", "grapheme", "tokenizers0233"],
-                        default="compatible")
     parser.add_argument("--extended", action="store_true",
-                        help="Also check every modern Hangul syllable and boundary probes in tokenizers0233 mode")
-    args = parser.parse_args()
-    if args.extended and args.mode != "tokenizers0233":
-        parser.error("--extended requires --mode tokenizers0233 (strict reference comparison)")
+                        help="Also check every modern Hangul syllable and boundary probes with HF matching and offsets")
+    args, mode, policy = parse_options(parser, default="compatible")
+    if args.extended and (mode, policy) != ("huggingFace", "huggingFace"):
+        parser.error("--extended requires both options set to huggingFace")
     raw = args.nllb.read_bytes()
     if tokenizers.__version__ != "0.23.3" or hashlib.sha256(raw).hexdigest() != SHA:
         raise SystemExit("Requires tokenizers==0.23.3 and the NLLB tokenizer.json pinned in #78")
@@ -126,7 +141,7 @@ def main():
         path = Path(tmp) / "cases.json"
         path.write_text(json.dumps(groups), encoding="utf-8")
         driver = Path(__file__).with_name("check_hf_normalizer.dart")
-        lines = subprocess.check_output(["dart", str(driver), str(path), args.mode, str(args.nllb)],
+        lines = subprocess.check_output(["dart", str(driver), str(path), f"{mode}/{policy}", str(args.nllb)],
                                         encoding="utf-8").rstrip("\n").split("\n")
     if len(lines) != sum(len(g["inputs"]) for g in groups):
         raise RuntimeError("Incomplete Dart output")
@@ -155,7 +170,7 @@ def main():
     known = {
         "한글": ["한글", [2180, 250636], [[0, 1], [3, 4]]],
     }
-    if args.mode != "compatible":
+    if mode != "legacy":
         known.clear()
     unexpected = [r for r in errors if r["group"] != "nllb" or known.get(r["text"]) != r["dart"]]
     if unexpected:

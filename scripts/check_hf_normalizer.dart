@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 
+import 'hf_options.dart';
+
 bool _same(List<Object?> a, List<Object?> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
@@ -26,12 +28,16 @@ void _checkEncoding(Encoding a, Encoding b, String input) {
 }
 
 Future<void> main(List<String> args) async {
-  final mode = HfPrecompiledMode.values.byName(args[1]);
+  final (mode, policy) = parseOptions(args[1]);
   final data = jsonDecode(File(args.first).readAsStringSync()) as List;
   for (final group in data) {
     final spec =
         group['spec'] ?? jsonDecode(File(args.last).readAsStringSync());
-    final t = HuggingFaceTokenizerLoader.fromMap(spec, precompiledMode: mode);
+    final t = HuggingFaceTokenizerLoader.fromMap(
+      spec,
+      compatibilityMode: mode,
+      offsetPolicy: policy,
+    );
     final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
     final inputs = List<String>.from(group['inputs']);
     if (inputs.isEmpty) throw StateError('Empty comparison group');

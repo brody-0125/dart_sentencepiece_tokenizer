@@ -65,7 +65,8 @@ class _HfMetadata {
   final List<SpAddedToken> addedTokens;
   final Set<String> specialContents;
   final List<NormalizerOperation> normalizerOperations;
-  final HfPrecompiledMode precompiledMode;
+  final HfCompatibilityMode compatibilityMode;
+  final OffsetPolicy offsetPolicy;
   final PreTokenizerSpec? preTokenizer;
 
   const _HfMetadata({
@@ -89,7 +90,8 @@ class _HfMetadata {
     this.addedTokens = const [],
     this.specialContents = const {},
     this.normalizerOperations = const [],
-    required this.precompiledMode,
+    required this.compatibilityMode,
+    required this.offsetPolicy,
     this.preTokenizer,
   });
 }
@@ -102,6 +104,10 @@ class _HfMetadata {
 /// normalizers, `Replace` operations, `WhitespaceSplit` and `Metaspace`
 /// pre-tokenizers, added tokens, template special tokens, and tokenizer-level
 /// padding and truncation settings.
+///
+/// Defaults to [HfCompatibilityMode.legacy] with [OffsetPolicy.original].
+/// Set both options to huggingFace for HF-compatible IDs and offsets.
+/// The old precompiledMode argument is accepted on its own.
 class HuggingFaceTokenizerLoader {
   HuggingFaceTokenizerLoader._();
 
@@ -109,17 +115,27 @@ class HuggingFaceTokenizerLoader {
   static SentencePieceTokenizer fromJsonString(
     String json, {
     SentencePieceConfig? config,
-    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
+    HfCompatibilityMode? compatibilityMode,
+    OffsetPolicy? offsetPolicy,
+    HfPrecompiledMode? precompiledMode,
   }) {
     final data = jsonDecode(json) as Map<String, dynamic>;
-    return fromMap(data, config: config, precompiledMode: precompiledMode);
+    return fromMap(
+      data,
+      config: config,
+      compatibilityMode: compatibilityMode,
+      offsetPolicy: offsetPolicy,
+      precompiledMode: precompiledMode,
+    );
   }
 
   /// Create tokenizer from a pre-parsed HuggingFace tokenizer.json map.
   static SentencePieceTokenizer fromMap(
     Map<String, dynamic> data, {
     SentencePieceConfig? config,
-    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
+    HfCompatibilityMode? compatibilityMode,
+    OffsetPolicy? offsetPolicy,
+    HfPrecompiledMode? precompiledMode,
   }) {
     final modelData = data['model'] as Map<String, dynamic>?;
     if (modelData == null) {
@@ -143,14 +159,26 @@ class HuggingFaceTokenizerLoader {
       );
     }
 
-    final meta = _parseMetadata(data, precompiledMode);
+    if (precompiledMode != null &&
+        (compatibilityMode != null || offsetPolicy != null)) {
+      throw ArgumentError(
+        'Use either precompiledMode or the separate compatibilityMode and offsetPolicy options.',
+      );
+    }
+    final mode =
+        compatibilityMode ??
+        precompiledMode?.compatibilityMode ??
+        HfCompatibilityMode.legacy;
+    final offsets =
+        offsetPolicy ?? precompiledMode?.offsetPolicy ?? OffsetPolicy.original;
+    final meta = _parseMetadata(data, mode, offsets);
 
     final SentencePieceConfig finalConfig;
     if (config != null) {
       finalConfig = config;
     } else {
       finalConfig = SentencePieceConfig(
-        hfTemplate: precompiledMode == HfPrecompiledMode.compatible
+        hfTemplate: mode == HfCompatibilityMode.legacy
             ? null
             : HfTemplate.parse(
                 data['post_processor'] ?? const {'type': 'TemplateProcessing'},
@@ -192,13 +220,17 @@ class HuggingFaceTokenizerLoader {
   static Future<SentencePieceTokenizer> fromJsonFile(
     String path, {
     SentencePieceConfig? config,
-    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
+    HfCompatibilityMode? compatibilityMode,
+    OffsetPolicy? offsetPolicy,
+    HfPrecompiledMode? precompiledMode,
   }) async {
     final json = await File(path).readAsString();
     return fromJsonString(
       json,
       config: config,
       precompiledMode: precompiledMode,
+      compatibilityMode: compatibilityMode,
+      offsetPolicy: offsetPolicy,
     );
   }
 
@@ -206,13 +238,17 @@ class HuggingFaceTokenizerLoader {
   static SentencePieceTokenizer fromJsonFileSync(
     String path, {
     SentencePieceConfig? config,
-    HfPrecompiledMode precompiledMode = HfPrecompiledMode.compatible,
+    HfCompatibilityMode? compatibilityMode,
+    OffsetPolicy? offsetPolicy,
+    HfPrecompiledMode? precompiledMode,
   }) {
     final json = File(path).readAsStringSync();
     return fromJsonString(
       json,
       config: config,
       precompiledMode: precompiledMode,
+      compatibilityMode: compatibilityMode,
+      offsetPolicy: offsetPolicy,
     );
   }
 
@@ -385,13 +421,15 @@ class HuggingFaceTokenizerLoader {
       removeExtraWhitespaces: meta.removeExtraWhitespaces,
       escapeWhitespaces: meta.escapeWhitespaces,
       operations: meta.normalizerOperations,
-      precompiledMode: meta.precompiledMode,
+      compatibilityMode: meta.compatibilityMode,
+      offsetPolicy: meta.offsetPolicy,
     );
   }
 
   static _HfMetadata _parseMetadata(
     Map<String, dynamic> data,
-    HfPrecompiledMode precompiledMode,
+    HfCompatibilityMode compatibilityMode,
+    OffsetPolicy offsetPolicy,
   ) {
     final addedTokens = parseAddedTokens(data['added_tokens']);
 
@@ -426,7 +464,7 @@ class HuggingFaceTokenizerLoader {
     }
 
     final normalizerData = data['normalizer'] as Map<String, dynamic>?;
-    final normalizer = _parseNormalizer(normalizerData, precompiledMode);
+    final normalizer = _parseNormalizer(normalizerData, compatibilityMode);
     final preTokenizer = _parsePreTokenizer(
       data['pre_tokenizer'] as Map<String, dynamic>?,
       provesLiteralSpacesAbsent: normalizer.provesLiteralSpacesAbsent,
@@ -478,7 +516,8 @@ class HuggingFaceTokenizerLoader {
       addedTokens: addedTokens,
       specialContents: specialContents,
       normalizerOperations: normalizer.operations,
-      precompiledMode: precompiledMode,
+      compatibilityMode: compatibilityMode,
+      offsetPolicy: offsetPolicy,
       preTokenizer: preTokenizer,
     );
   }
@@ -490,11 +529,11 @@ class HuggingFaceTokenizerLoader {
     bool removeExtraWhitespaces,
     List<NormalizerOperation> operations,
   })
-  _parseNormalizer(Map<String, dynamic>? data, HfPrecompiledMode mode) {
+  _parseNormalizer(Map<String, dynamic>? data, HfCompatibilityMode mode) {
     if (data == null) {
       return (
-        addDummyPrefix: mode == HfPrecompiledMode.compatible,
-        escapeWhitespaces: mode == HfPrecompiledMode.compatible,
+        addDummyPrefix: mode == HfCompatibilityMode.legacy,
+        escapeWhitespaces: mode == HfCompatibilityMode.legacy,
         provesLiteralSpacesAbsent: false,
         removeExtraWhitespaces: false,
         operations: const [],
@@ -560,7 +599,7 @@ class HuggingFaceTokenizerLoader {
           );
         case 'Replace':
           final raw = _parseReplacePattern(normalizer['pattern']);
-          final pattern = mode == HfPrecompiledMode.compatible
+          final pattern = mode == HfCompatibilityMode.legacy
               ? raw
               : _hfDots(raw);
           final replacement = normalizer['content'];
@@ -611,7 +650,7 @@ class HuggingFaceTokenizerLoader {
     // Running this exact pair literally would add an extra token to existing
     // Llama encodings. Any additional edits require the ordered pipeline.
     final legacyPrefix =
-        mode == HfPrecompiledMode.compatible &&
+        mode == HfCompatibilityMode.legacy &&
         operations.length == 2 &&
         operations.first.type == 'Prepend' &&
         operations.first.replacement == '▁' &&

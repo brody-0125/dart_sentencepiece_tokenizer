@@ -1755,7 +1755,8 @@ class _SerializableModelData {
   final bool removeExtraWhitespaces;
   final bool escapeWhitespaces;
   final String normalizerName;
-  final HfPrecompiledMode precompiledMode;
+  final HfCompatibilityMode compatibilityMode;
+  final OffsetPolicy offsetPolicy;
   final Uint8List? precompiledCharsmapBytes;
   final List<String> normalizerOperationTypes;
   final List<String?> normalizerOperationPatterns;
@@ -1791,7 +1792,8 @@ class _SerializableModelData {
     required this.removeExtraWhitespaces,
     required this.escapeWhitespaces,
     required this.normalizerName,
-    required this.precompiledMode,
+    required this.compatibilityMode,
+    required this.offsetPolicy,
     this.precompiledCharsmapBytes,
     this.normalizerOperationTypes = const [],
     this.normalizerOperationPatterns = const [],
@@ -1841,7 +1843,8 @@ class _SerializableModelData {
       removeExtraWhitespaces: tokenizer._normalizer.removeExtraWhitespaces,
       escapeWhitespaces: tokenizer._normalizer.escapeWhitespaces,
       normalizerName: tokenizer._normalizer.normalizerName,
-      precompiledMode: tokenizer._normalizer.precompiledMode,
+      compatibilityMode: tokenizer._normalizer.compatibilityMode,
+      offsetPolicy: tokenizer._normalizer.offsetPolicy,
       precompiledCharsmapBytes: tokenizer._normalizer.operations.isEmpty
           ? tokenizer._normalizer.precompiledCharsmapBytes
           : null,
@@ -1928,7 +1931,8 @@ class _SerializableModelData {
       ),
       normalizerSpec: NormalizerSpec(
         name: normalizerName,
-        precompiledMode: precompiledMode,
+        compatibilityMode: compatibilityMode,
+        offsetPolicy: offsetPolicy,
         precompiledCharsmap: precompiledCharsmapBytes,
         addDummyPrefix: addDummyPrefix,
         removeExtraWhitespaces: removeExtraWhitespaces,

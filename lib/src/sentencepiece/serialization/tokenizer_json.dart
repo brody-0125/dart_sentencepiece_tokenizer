@@ -63,8 +63,10 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
         'remove_extra_whitespaces': normalizer.removeExtraWhitespaces,
         'escape_whitespaces': normalizer.escapeWhitespaces,
         'normalizer_name': normalizer.normalizerName,
-        if (normalizer.precompiledMode != HfPrecompiledMode.compatible)
-          'hf_precompiled_mode': normalizer.precompiledMode.name,
+        if (normalizer.compatibilityMode != HfCompatibilityMode.legacy)
+          'hf_compatibility_mode': normalizer.compatibilityMode.name,
+        if (normalizer.offsetPolicy != OffsetPolicy.original)
+          'offset_policy': normalizer.offsetPolicy.name,
         if (normalizer.hasCharsmap && normalizer.operations.isEmpty)
           'precompiled_charsmap': base64Encode(
             normalizer.precompiledCharsmapBytes!,
@@ -176,6 +178,39 @@ class TokenizerJsonLoader {
     return fromJsonString(json, config: config);
   }
 
+  static (HfCompatibilityMode, OffsetPolicy) _readPolicies(
+    Map<String, dynamic> data,
+  ) {
+    T read<T extends Enum>(String key, List<T> values, T fallback) {
+      if (!data.containsKey(key)) return fallback;
+      return values.firstWhere(
+        (value) => value.name == data[key],
+        orElse: () => throw FormatException('Invalid $key: ${data[key]}'),
+      );
+    }
+
+    if (data.containsKey('hf_precompiled_mode')) {
+      if (data.containsKey('hf_compatibility_mode') ||
+          data.containsKey('offset_policy')) {
+        throw const FormatException('Conflicting HF policy fields');
+      }
+      final old = read(
+        'hf_precompiled_mode',
+        HfPrecompiledMode.values,
+        HfPrecompiledMode.compatible,
+      );
+      return (old.compatibilityMode, old.offsetPolicy);
+    }
+    return (
+      read(
+        'hf_compatibility_mode',
+        HfCompatibilityMode.values,
+        HfCompatibilityMode.legacy,
+      ),
+      read('offset_policy', OffsetPolicy.values, OffsetPolicy.original),
+    );
+  }
+
   static SentencePieceTokenizer _fromJsonMap(
     Map<String, dynamic> data,
     SentencePieceConfig? config,
@@ -250,13 +285,7 @@ class TokenizerJsonLoader {
         normalizerData['remove_extra_whitespaces'] as bool? ?? true;
     final escapeWhitespaces =
         normalizerData['escape_whitespaces'] as bool? ?? true;
-    final mode = normalizerData['hf_precompiled_mode'];
-    final precompiledMode = switch (mode) {
-      null || 'compatible' => HfPrecompiledMode.compatible,
-      'grapheme' => HfPrecompiledMode.grapheme,
-      'tokenizers0233' => HfPrecompiledMode.tokenizers0233,
-      _ => throw FormatException('Unknown HF Precompiled mode: $mode'),
-    };
+    final (compatibilityMode, offsetPolicy) = _readPolicies(normalizerData);
     final normalizerName = normalizerData['normalizer_name'] as String? ?? '';
     Uint8List? precompiledCharsmap;
     final charsmapB64 = normalizerData['precompiled_charsmap'] as String?;
@@ -429,7 +458,8 @@ class TokenizerJsonLoader {
       ),
       normalizerSpec: NormalizerSpec(
         name: normalizerName,
-        precompiledMode: precompiledMode,
+        compatibilityMode: compatibilityMode,
+        offsetPolicy: offsetPolicy,
         precompiledCharsmap:
             operations.any((operation) => operation.type == 'Precompiled')
             ? null

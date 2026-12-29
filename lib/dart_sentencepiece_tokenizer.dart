@@ -9,7 +9,8 @@ library;
 export 'src/encoding.dart' show Encoding, EncodingBuilder, TruncationStrategy;
 export 'src/trie.dart' show Trie, TrieNode, TrieMatch;
 export 'src/sentencepiece/hf_template.dart' show HfTemplate;
-export 'src/sentencepiece/model/model_proto.dart' show HfPrecompiledMode;
+export 'src/sentencepiece/model/model_proto.dart'
+    show HfCompatibilityMode, OffsetPolicy, HfPrecompiledMode;
 export 'src/sentencepiece/sentencepiece_tokenizer.dart'
     show
         SentencePieceTokenizer,

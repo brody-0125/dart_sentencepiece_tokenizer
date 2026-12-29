@@ -3,13 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 
+import 'hf_options.dart';
+
 void main(List<String> args) {
-  final mode = HfPrecompiledMode.values.byName(args.first);
+  final (mode, policy) = parseOptions(args.first);
   final cases = jsonDecode(File(args[1]).readAsStringSync()) as List;
   for (final path in args.skip(2)) {
     final t = HuggingFaceTokenizerLoader.fromJsonFileSync(
       path,
-      precompiledMode: mode,
+      compatibilityMode: mode,
+      offsetPolicy: policy,
     );
     for (final c in cases) {
       final String x = c[1];

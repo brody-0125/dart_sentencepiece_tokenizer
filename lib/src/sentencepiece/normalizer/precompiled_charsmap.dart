@@ -76,6 +76,7 @@ class PrecompiledCharsmap {
     List<(int, int)?>? alignment,
     List<(int, int)?>? hfSource,
     bool foldCrLf = false,
+    bool referenceOffsets = false,
   }) {
     if (input.isEmpty || _array.isEmpty) {
       if (alignment != null) {
@@ -93,6 +94,7 @@ class PrecompiledCharsmap {
     var source = 0;
     var pos = 0;
     var utf16 = 0;
+    final edits = referenceOffsets && hfSource != null ? _HfEdits() : null;
     var mappedCrEnd = -1;
     while (pos < inputBytes.length) {
       final match = _prefixMatch(
@@ -125,26 +127,34 @@ class PrecompiledCharsmap {
             if (inputBytes[pos] == 0x0d) mappedCrEnd = pos + 1;
             if (inputBytes[pos] == 0x0a && pos == mappedCrEnd) anchor--;
           }
-          // Keep deletions as source gaps until leading whitespace has
-          // been identified. Expansion boundaries stay at the source start.
-          for (var i = 0; i < count; i++) {
-            if (hfSource == null) {
-              alignment.add((start, i == count - 1 ? source : start));
-            } else {
-              // HF maps positionally, then repeats the last consumed rune.
-              // A contraction drops trailing inputs, including combining marks.
-              alignment.add(
-                hfSource[anchor + i < source ? anchor + i : source - 1],
-              );
+          if (edits != null) {
+            edits.record(source - start, count, sharePrevious: anchor != start);
+          } else {
+            // Keep deletions as source gaps until leading whitespace has
+            // been identified. Expansion boundaries stay at the source start.
+            for (var i = 0; i < count; i++) {
+              if (hfSource == null) {
+                alignment.add((start, i == count - 1 ? source : start));
+              } else {
+                // HF maps positionally, then repeats the last consumed rune.
+                // A contraction drops trailing inputs, including combining marks.
+                alignment.add(
+                  hfSource[anchor + i < source ? anchor + i : source - 1],
+                );
+              }
             }
           }
         }
         pos += matchLength;
       } else {
         if (alignment != null) {
-          alignment.add(
-            hfSource == null ? (source, source + 1) : hfSource[source],
-          );
+          if (edits != null) {
+            edits.record(1, 1);
+          } else {
+            alignment.add(
+              hfSource == null ? (source, source + 1) : hfSource[source],
+            );
+          }
           source++;
         }
         // Unmatched characters pass through for lossless preservation
@@ -163,6 +173,7 @@ class PrecompiledCharsmap {
       }
     }
 
+    edits?.project(hfSource!, alignment!);
     return decodeLiteralUtf8(output.takeBytes());
   }
 
@@ -182,7 +193,7 @@ class PrecompiledCharsmap {
     }
     final bytes = utf8.encode(input);
     final output = BytesBuilder(copy: false);
-    final edits = referenceOffsets && source != null ? <int>[] : null;
+    final edits = referenceOffsets && source != null ? _HfEdits() : null;
     var pos = 0;
     var index = 0;
     void emit(int end, int consumed, Uint8List? mapped) {
@@ -200,15 +211,7 @@ class PrecompiledCharsmap {
             alignment!.add(source[index + (i < consumed ? i : consumed - 1)]);
           }
         } else {
-          // tokenizers 0.23.3 records removals on the preceding output.
-          // At the beginning there is no such output and initial_offset
-          // remains zero. Keep this behavior confined to reference mode.
-          for (var i = 0; i < count; i++) {
-            edits.add(i < consumed ? 0 : 1);
-          }
-          if (count < consumed && edits.isNotEmpty) {
-            edits.last += count - consumed;
-          }
+          edits.record(consumed, count);
         }
       }
       pos = end;
@@ -233,17 +236,7 @@ class PrecompiledCharsmap {
         emit(next, 1, hit?.$2);
       }
     }
-    if (edits != null) {
-      var cursor = 0;
-      for (final edit in edits) {
-        if (edit > 0) {
-          alignment!.add(cursor == 0 ? (0, 0) : source![cursor - 1]);
-        } else {
-          alignment!.add(source![cursor]);
-          cursor += 1 - edit;
-        }
-      }
-    }
+    edits?.project(source!, alignment!);
     return decodeLiteralUtf8(output.takeBytes());
   }
 
@@ -366,5 +359,39 @@ class PrecompiledCharsmap {
     if ((byte & 0xF0) == 0xE0) return 3;
     if ((byte & 0xF8) == 0xF0) return 4;
     return 0;
+  }
+}
+
+// HF records removals on the preceding output. Leading removals have no
+// preceding output and leave the initial cursor unchanged. This projection
+// is independent of which trie matches produced the edits.
+class _HfEdits {
+  final _changes = <int>[];
+  List<int>? _shared;
+
+  void record(int consumed, int emitted, {bool sharePrevious = false}) {
+    if (sharePrevious) (_shared ??= []).add(_changes.length);
+    for (var i = 0; i < emitted; i++) {
+      _changes.add(i < consumed ? 0 : 1);
+    }
+    if (emitted < consumed && _changes.isNotEmpty) {
+      _changes.last += emitted - consumed;
+    }
+  }
+
+  void project(List<(int, int)?> source, List<(int, int)?> alignment) {
+    var cursor = 0;
+    for (final edit in _changes) {
+      if (edit > 0) {
+        alignment.add(cursor == 0 ? (0, 0) : source[cursor - 1]);
+      } else {
+        alignment.add(source[cursor]);
+        cursor += 1 - edit;
+      }
+    }
+    // In the legacy pipeline a following space fold consumes both outputs.
+    for (final i in _shared ?? const <int>[]) {
+      alignment[i] = alignment[i - 1];
+    }
   }
 }
