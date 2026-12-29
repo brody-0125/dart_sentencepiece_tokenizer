@@ -20,14 +20,14 @@ class SpNormalizer {
   final PrecompiledCharsmap? _charsmap;
   final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
 
-  /// The old presets cannot express legacy matching with HF offsets.
+  /// The old presets cannot express dartDefault matching with HF offsets.
   /// Read [compatibilityMode] and [offsetPolicy] for all four combinations.
   HfPrecompiledMode get precompiledMode => HfPrecompiledMode.values.firstWhere(
     (m) =>
         m.compatibilityMode == compatibilityMode &&
         m.offsetPolicy == offsetPolicy,
     orElse: () => throw UnsupportedError(
-      'No old preset for legacy matching with HF offsets',
+      'No old preset for dartDefault matching with HF offsets',
     ),
   );
 
@@ -47,7 +47,7 @@ class SpNormalizer {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.normalizerName = '',
-    this.compatibilityMode = HfCompatibilityMode.legacy,
+    this.compatibilityMode = HfCompatibilityMode.dartDefault,
     this.offsetPolicy = OffsetPolicy.original,
     bool nativeUnigram = false,
     this.nativeBpe = false,
@@ -148,7 +148,7 @@ class SpNormalizer {
         case 'Precompiled':
           final output = spans == null ? null : <(int, int)?>[];
           final map = _compiledOperations[i]!;
-          if (compatibilityMode == HfCompatibilityMode.legacy) {
+          if (compatibilityMode == HfCompatibilityMode.dartDefault) {
             final next = i + 1 < operations.length ? operations[i + 1] : null;
             // Only share a CRLF anchor when both mapped spaces will be
             // collapsed by the very next step. Keep all model input intact.

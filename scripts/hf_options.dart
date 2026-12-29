@@ -9,7 +9,9 @@ import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
   }
   if (parts.length != 2) throw ArgumentError.value(value);
   return (
-    HfCompatibilityMode.values.byName(parts.first),
+    parts.first == 'legacy'
+        ? HfCompatibilityMode.dartDefault
+        : HfCompatibilityMode.values.byName(parts.first),
     OffsetPolicy.values.byName(parts.last),
   );
 }

@@ -134,7 +134,7 @@ class TrainerSpec {
 /// Controls HF text processing, added tokens and special-token templates.
 enum HfCompatibilityMode {
   /// Retain the previous Dart pipeline and its token IDs.
-  legacy,
+  dartDefault,
 
   /// Honor the HF ordered pipeline and model template.
   huggingFace,
@@ -153,7 +153,7 @@ enum OffsetPolicy {
 /// Compatibility presets for older callers and snapshots.
 /// New callers should choose [HfCompatibilityMode] and [OffsetPolicy] directly.
 enum HfPrecompiledMode {
-  compatible(HfCompatibilityMode.legacy, OffsetPolicy.original),
+  compatible(HfCompatibilityMode.dartDefault, OffsetPolicy.original),
   grapheme(HfCompatibilityMode.huggingFace, OffsetPolicy.original),
   tokenizers0233(HfCompatibilityMode.huggingFace, OffsetPolicy.huggingFace);
 
@@ -180,7 +180,7 @@ class NormalizerSpec {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.operations = const [],
-    this.compatibilityMode = HfCompatibilityMode.legacy,
+    this.compatibilityMode = HfCompatibilityMode.dartDefault,
     this.offsetPolicy = OffsetPolicy.original,
   });
 

@@ -63,7 +63,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
         'remove_extra_whitespaces': normalizer.removeExtraWhitespaces,
         'escape_whitespaces': normalizer.escapeWhitespaces,
         'normalizer_name': normalizer.normalizerName,
-        if (normalizer.compatibilityMode != HfCompatibilityMode.legacy)
+        if (normalizer.compatibilityMode != HfCompatibilityMode.dartDefault)
           'hf_compatibility_mode': normalizer.compatibilityMode.name,
         if (normalizer.offsetPolicy != OffsetPolicy.original)
           'offset_policy': normalizer.offsetPolicy.name,
@@ -202,11 +202,13 @@ class TokenizerJsonLoader {
       return (old.compatibilityMode, old.offsetPolicy);
     }
     return (
-      read(
-        'hf_compatibility_mode',
-        HfCompatibilityMode.values,
-        HfCompatibilityMode.legacy,
-      ),
+      data['hf_compatibility_mode'] == 'legacy'
+          ? HfCompatibilityMode.dartDefault
+          : read(
+              'hf_compatibility_mode',
+              HfCompatibilityMode.values,
+              HfCompatibilityMode.dartDefault,
+            ),
       read('offset_policy', OffsetPolicy.values, OffsetPolicy.original),
     );
   }

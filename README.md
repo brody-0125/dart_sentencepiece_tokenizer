@@ -380,10 +380,10 @@ keep their own normalization and alignment.
 
 | `compatibilityMode` | `offsetPolicy` | Use case | Earlier `HfPrecompiledMode` |
 |---|---|---|---|
-| `legacy` | `original` | Default. Keep existing Dart IDs and source positions | `compatible` |
+| `dartDefault` | `original` | Default. Keep existing Dart IDs and source positions | `compatible` |
 | `huggingFace` | `original` | HF encoding with source positions for highlighting | `grapheme` |
 | `huggingFace` | `huggingFace` | Compare encodings and offsets with Python tokenizers 0.23.3 | `tokenizers0233` |
-| `legacy` | `huggingFace` | Replay HF offset accounting on legacy matches while keeping legacy IDs | No equivalent |
+| `dartDefault` | `huggingFace` | Replay HF offset accounting on dartDefault matches while keeping existing IDs | No equivalent |
 
 ```dart
 final tokenizer = HuggingFaceTokenizerLoader.fromJsonFileSync(
@@ -399,7 +399,7 @@ offsets. Changing only `offsetPolicy` leaves text, IDs and metadata intact.
 The policy applies to Precompiled edits. When the map deletes a leading
 U+0001 from the three runes U+0001, A, B, the original span of A is
 `[1, 2)`. HF edit accounting returns `[0, 1)`, pointing at the deleted rune.
-With legacy matches, a CR and LF mapped separately to spaces share the CR
+With dartDefault matches, a CR and LF mapped separately to spaces share the CR
 anchor before a ` {2,}` or ` +` replacement with one space.
 
 `HfCompatibilityMode.huggingFace` can change IDs. It follows the
@@ -432,7 +432,7 @@ remain.
 The loader still accepts `precompiledMode` alone. Combining it with either
 new option throws `ArgumentError`. Read `normalizer.compatibilityMode` and
 `normalizer.offsetPolicy` directly. The old `normalizer.precompiledMode`
-getter throws `UnsupportedError` for the new legacy/HF combination.
+getter throws `UnsupportedError` for the new dartDefault/HF combination.
 The snapshot reader accepts the old `hf_precompiled_mode` field. New snapshots
 write `hf_compatibility_mode` and `offset_policy` and omit default values.
 Unknown values and mixed schemas throw `FormatException`. Older readers may

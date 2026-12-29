@@ -60,7 +60,7 @@ const _inputs = [
   '\x01\r\nＡ',
   'Ａ🫠',
 ];
-const _legacy = HfCompatibilityMode.legacy;
+const _defaultMode = HfCompatibilityMode.dartDefault;
 const _hf = HfCompatibilityMode.huggingFace;
 const _source = OffsetPolicy.original;
 const _edits = OffsetPolicy.huggingFace;
@@ -80,7 +80,7 @@ void _same(Encoding a, Encoding b, {bool checkOffsets = true}) {
 void main() {
   test('each omitted option defaults independently', () {
     final defaults = HuggingFaceTokenizerLoader.fromMap(_spec);
-    expect(defaults.normalizer.compatibilityMode, _legacy);
+    expect(defaults.normalizer.compatibilityMode, _defaultMode);
     expect(defaults.normalizer.offsetPolicy, _source);
     final n = jsonDecode(defaults.toJson())['normalizer'] as Map;
     expect(n.keys, isNot(contains('hf_compatibility_mode')));
@@ -96,7 +96,7 @@ void main() {
       _spec,
       offsetPolicy: _edits,
     );
-    expect(offsetsOnly.normalizer.compatibilityMode, _legacy);
+    expect(offsetsOnly.normalizer.compatibilityMode, _defaultMode);
     expect(
       () => offsetsOnly.normalizer.precompiledMode,
       throwsUnsupportedError,
@@ -188,7 +188,7 @@ void main() {
   }
 
   for (final (old, mode, policy) in [
-    (HfPrecompiledMode.compatible, _legacy, _source),
+    (HfPrecompiledMode.compatible, _defaultMode, _source),
     (HfPrecompiledMode.grapheme, _hf, _source),
     (HfPrecompiledMode.tokenizers0233, _hf, _edits),
   ]) {
@@ -216,6 +216,20 @@ void main() {
       }
     });
   }
+  test('V5 serialized legacy name maps to dartDefault', () {
+    final data = jsonDecode(HuggingFaceTokenizerLoader.fromMap(_spec).toJson());
+    data['normalizer']['hf_compatibility_mode'] = 'legacy';
+    final t = TokenizerJsonLoader.fromJsonString(jsonEncode(data));
+    expect(t.normalizer.compatibilityMode, HfCompatibilityMode.dartDefault);
+    expect(HfCompatibilityMode.values.map((e) => e.name), [
+      'dartDefault',
+      'huggingFace',
+    ]);
+    expect(
+      jsonDecode(t.toJson())['normalizer'].containsKey('hf_compatibility_mode'),
+      isFalse,
+    );
+  });
   test('reject mixed inputs and malformed snapshots', () {
     for (final usePolicy in [true, false]) {
       expect(
@@ -223,7 +237,7 @@ void main() {
           _spec,
           precompiledMode: HfPrecompiledMode.compatible,
           offsetPolicy: usePolicy ? _source : null,
-          compatibilityMode: usePolicy ? null : _legacy,
+          compatibilityMode: usePolicy ? null : _defaultMode,
         ),
         throwsArgumentError,
       );

@@ -105,7 +105,7 @@ class _HfMetadata {
 /// pre-tokenizers, added tokens, template special tokens, and tokenizer-level
 /// padding and truncation settings.
 ///
-/// Defaults to [HfCompatibilityMode.legacy] with [OffsetPolicy.original].
+/// Defaults to [HfCompatibilityMode.dartDefault] with [OffsetPolicy.original].
 /// Set both options to huggingFace for HF-compatible IDs and offsets.
 /// The old precompiledMode argument is accepted on its own.
 class HuggingFaceTokenizerLoader {
@@ -168,7 +168,7 @@ class HuggingFaceTokenizerLoader {
     final mode =
         compatibilityMode ??
         precompiledMode?.compatibilityMode ??
-        HfCompatibilityMode.legacy;
+        HfCompatibilityMode.dartDefault;
     final offsets =
         offsetPolicy ?? precompiledMode?.offsetPolicy ?? OffsetPolicy.original;
     final meta = _parseMetadata(data, mode, offsets);
@@ -178,7 +178,7 @@ class HuggingFaceTokenizerLoader {
       finalConfig = config;
     } else {
       finalConfig = SentencePieceConfig(
-        hfTemplate: mode == HfCompatibilityMode.legacy
+        hfTemplate: mode == HfCompatibilityMode.dartDefault
             ? null
             : HfTemplate.parse(
                 data['post_processor'] ?? const {'type': 'TemplateProcessing'},
@@ -532,8 +532,8 @@ class HuggingFaceTokenizerLoader {
   _parseNormalizer(Map<String, dynamic>? data, HfCompatibilityMode mode) {
     if (data == null) {
       return (
-        addDummyPrefix: mode == HfCompatibilityMode.legacy,
-        escapeWhitespaces: mode == HfCompatibilityMode.legacy,
+        addDummyPrefix: mode == HfCompatibilityMode.dartDefault,
+        escapeWhitespaces: mode == HfCompatibilityMode.dartDefault,
         provesLiteralSpacesAbsent: false,
         removeExtraWhitespaces: false,
         operations: const [],
@@ -599,7 +599,7 @@ class HuggingFaceTokenizerLoader {
           );
         case 'Replace':
           final raw = _parseReplacePattern(normalizer['pattern']);
-          final pattern = mode == HfCompatibilityMode.legacy
+          final pattern = mode == HfCompatibilityMode.dartDefault
               ? raw
               : _hfDots(raw);
           final replacement = normalizer['content'];
@@ -650,7 +650,7 @@ class HuggingFaceTokenizerLoader {
     // Running this exact pair literally would add an extra token to existing
     // Llama encodings. Any additional edits require the ordered pipeline.
     final legacyPrefix =
-        mode == HfCompatibilityMode.legacy &&
+        mode == HfCompatibilityMode.dartDefault &&
         operations.length == 2 &&
         operations.first.type == 'Prepend' &&
         operations.first.replacement == '▁' &&

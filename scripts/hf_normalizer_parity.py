@@ -105,20 +105,20 @@ def boundaries(pre):
 
 
 def parse_options(parser, *, default):
-    presets = {"compatible": ("legacy", "original"), "grapheme": ("huggingFace", "original"),
+    presets = {"compatible": ("dartDefault", "original"), "grapheme": ("huggingFace", "original"),
                "tokenizers0233": ("huggingFace", "huggingFace")}
     parser.add_argument("--mode", choices=presets, help="V4 preset, mutually exclusive with split options")
-    parser.add_argument("--compatibility-mode", choices=["legacy", "huggingFace"])
+    parser.add_argument("--compatibility-mode", choices=["dartDefault", "huggingFace", "legacy"])
     parser.add_argument("--offset-policy", choices=["original", "huggingFace"])
     args = parser.parse_args()
     if args.mode is not None and (args.compatibility_mode or args.offset_policy):
         parser.error("Choose either --mode or separate pipeline and offset settings")
     if args.compatibility_mode or args.offset_policy:
-        mode = args.compatibility_mode or "legacy"
+        mode = args.compatibility_mode or "dartDefault"
         policy = args.offset_policy or "original"
     else:
         mode, policy = presets[args.mode or default]
-    return args, mode, policy
+    return args, "dartDefault" if mode == "legacy" else mode, policy
 
 
 def main():
@@ -170,7 +170,7 @@ def main():
     known = {
         "한글": ["한글", [2180, 250636], [[0, 1], [3, 4]]],
     }
-    if mode != "legacy":
+    if mode != "dartDefault":
         known.clear()
     unexpected = [r for r in errors if r["group"] != "nllb" or known.get(r["text"]) != r["dart"]]
     if unexpected:
