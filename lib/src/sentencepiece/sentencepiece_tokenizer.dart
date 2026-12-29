@@ -1124,7 +1124,7 @@ class SentencePieceTokenizer {
   late final _rawPatterns = _addedPatterns(false);
   late final _normalizedPatterns = _addedPatterns(true);
 
-  List<_AddedPattern> _addedPatterns(bool afterNormalization) => [
+  _AddedPatterns _addedPatterns(bool afterNormalization) => _AddedPatterns([
     for (final token in addedTokenRules)
       if ((_normalizer.matchNormalizedTokens && token.normalized) ==
           afterNormalization)
@@ -1136,7 +1136,7 @@ class SentencePieceTokenizer {
               .runes
               .toList(),
         ),
-  ];
+  ], probeRaw: !afterNormalization);
 
   List<_TokenizedPiece> _tokenizeWithMetadata(String original) =>
       _splitAddedTokens(original, _rawPatterns, null);
@@ -1146,11 +1146,11 @@ class SentencePieceTokenizer {
   // A normalized slice must never pass through anchored rules a second time.
   List<_TokenizedPiece> _splitAddedTokens(
     String text,
-    List<_AddedPattern> patterns,
+    _AddedPatterns patterns,
     List<(int, int)?>? source,
   ) {
     late final chars = text.runes.toList();
-    final matches = patterns.isEmpty
+    final matches = patterns.all.isEmpty
         ? const <_AddedTokenMatch>[]
         : _findAddedTokenMatches(chars, patterns, probeRaw: source == null);
     if (matches.isEmpty) {
@@ -1312,7 +1312,7 @@ class SentencePieceTokenizer {
 
   List<_AddedTokenMatch> _findAddedTokenMatches(
     List<int> chars,
-    List<_AddedPattern> patterns, {
+    _AddedPatterns patterns, {
     required bool probeRaw,
   }) {
     final matches = <_AddedTokenMatch>[];
@@ -1321,7 +1321,7 @@ class SentencePieceTokenizer {
     var cursor = 0;
     while (cursor < chars.length) {
       _AddedTokenMatch? best;
-      for (final (token, tokenChars) in patterns) {
+      for (final (token, tokenChars) in patterns.candidates(chars[cursor])) {
         if (tokenChars.isEmpty) continue;
         final matchStart = cursor;
         var contentStart = cursor;
@@ -1378,6 +1378,14 @@ class SentencePieceTokenizer {
     int start,
     List<int> contentChars,
   ) {
+    if (start >= chars.length) return null;
+    final maxLength = contentChars.length + 32;
+    final endLimit = start + maxLength < chars.length
+        ? start + maxLength
+        : chars.length;
+    if (!_normalizer.mayStartWith(chars, start, endLimit, contentChars.first)) {
+      return null;
+    }
     final content = String.fromCharCodes(contentChars);
     // Most tokens match their raw spelling. Try that fast path before the
     // bounded normalization-aware search for compatibility with normalized
@@ -1390,10 +1398,6 @@ class SentencePieceTokenizer {
       }
     }
 
-    final maxLength = contentChars.length + 32;
-    final endLimit = start + maxLength < chars.length
-        ? start + maxLength
-        : chars.length;
     for (var end = start + 1; end <= endLimit; end++) {
       if (_normalizer.normalize(String.fromCharCodes(chars, start, end)) ==
           content) {
@@ -1439,7 +1443,7 @@ class SentencePieceTokenizer {
         normalized.runes.toList(),
       );
     }
-    if (_normalizedPatterns.isNotEmpty) {
+    if (_normalizedPatterns.all.isNotEmpty) {
       return _splitAddedTokens(normalized, _normalizedPatterns, source);
     }
     return _encodeNormalized(normalized, source);
@@ -1750,6 +1754,30 @@ class _TokenizedPiece {
 }
 
 typedef _AddedPattern = (SpAddedToken, List<int>);
+
+// Most raw special tokens start with a small set of runes. Always
+// consider lstrip and normalized probes even at unrelated positions.
+// Keep declaration order for ties without duplicating candidate lists.
+class _AddedPatterns {
+  final List<_AddedPattern> all;
+  final _initials = <int>{};
+  final _fallback = <_AddedPattern>[];
+
+  _AddedPatterns(this.all, {required bool probeRaw}) {
+    for (final entry in all) {
+      final (token, chars) = entry;
+      if (chars.isEmpty) continue;
+      if (token.lstrip || (probeRaw && token.normalized)) {
+        _fallback.add(entry);
+      } else {
+        _initials.add(chars.first);
+      }
+    }
+  }
+
+  List<_AddedPattern> candidates(int first) =>
+      _initials.contains(first) ? all : _fallback;
+}
 
 class _AddedTokenMatch {
   final int start;

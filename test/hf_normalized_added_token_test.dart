@@ -83,6 +83,48 @@ void _check(
 }
 
 void main() {
+  test(
+    'default prefix filtering retains expansions, deletions and longer trie hits',
+    () {
+      final map = {
+        'type': 'Precompiled',
+        'precompiled_charsmap': base64Encode(
+          buildPrecompiledCharsmapBlob({
+            'AB': 'X',
+            'ABX': 'C',
+            'Ｃ': 'X',
+            '㍍': 'XY',
+            'Ｂ': '',
+            '\r': ' ',
+            '\n': ' ',
+          }),
+        ),
+      };
+      final t = _model(_compat, [map, _replace(' {2,}', ' ')]);
+      // Two precompiled maps intentionally force the conservative path.
+      expect(t.encode('ABX').ids.first, 4);
+      final direct = HuggingFaceTokenizerLoader.fromMap({
+        'model': {
+          'type': 'BPE',
+          'vocab': {'<unk>': 0, 'Y': 1},
+          'merges': <String>[],
+          'unk_token': '<unk>',
+        },
+        'normalizer': {
+          'type': 'Sequence',
+          'normalizers': [map, _replace(' {2,}', ' ')],
+        },
+        'added_tokens': [
+          {'id': 2, 'content': 'X', 'normalized': true},
+        ],
+      });
+      for (final input in ['AB', 'Ｃ', 'ＢX', '㍍', 'ABX']) {
+        expect(direct.encode(input).ids.first, 2, reason: input);
+      }
+      expect(direct.encode('Y🫠X').ids, [1, 0, 2]);
+    },
+  );
+
   for (final mode in HfPrecompiledMode.values) {
     group(mode.name, () {
       test('projects added matches through edits and raw boundaries', () {

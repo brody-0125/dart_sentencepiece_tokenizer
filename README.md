@@ -382,7 +382,7 @@ keep their own normalization and alignment.
 | `dartDefault` | `original` | Default. Keep existing Dart IDs and source positions | `compatible` |
 | `huggingFace` | `original` | HF encoding with source positions for highlighting | `grapheme` |
 | `huggingFace` | `huggingFace` | Compare encodings and offsets with Python tokenizers 0.23.3 | `tokenizers0233` |
-| `dartDefault` | `huggingFace` | Replay HF offset accounting on dartDefault matches while keeping existing IDs | No equivalent |
+| `dartDefault` | `huggingFace` | Replay HF offset accounting on `dartDefault` matches while keeping existing IDs | No equivalent |
 
 ```dart
 final tokenizer = HuggingFaceTokenizerLoader.fromJsonFileSync(
@@ -398,7 +398,7 @@ offsets. Changing only `offsetPolicy` leaves text, IDs and metadata intact.
 The policy applies to Precompiled edits. When the map deletes a leading
 U+0001 from the three runes U+0001, A, B, the original span of A is
 `[1, 2)`. HF edit accounting returns `[0, 1)`, pointing at the deleted rune.
-With dartDefault matches, a CR and LF mapped separately to spaces share the CR
+With `dartDefault` matches, a CR and LF mapped separately to spaces share the CR
 anchor before a ` {2,}` or ` +` replacement with one space.
 
 `HfCompatibilityMode.huggingFace` can change IDs. It follows the
@@ -406,7 +406,7 @@ anchor before a ` {2,}` or ` +` replacement with one space.
 with Unicode 17.0 grapheme boundaries. A cluster shorter than six UTF-8 bytes
 uses the first matching trie prefix, consuming the entire cluster. Otherwise,
 or if the lookup fails, each rune is mapped separately. This preserves
-decomposed Hangul jamo in the pinned NLLB example. The legacy pipeline uses
+decomposed Hangul jamo in the pinned NLLB example. The `dartDefault` pipeline uses
 longest-prefix matching. Standalone NFC and NFKC operations remain unsupported.
 
 The HF pipeline uses the model's `TemplateProcessing` instructions for
@@ -424,16 +424,25 @@ the model vocabulary. A spelling already in the base model remains usable.
 The default keeps the previous raw candidate search (up to 32 extra runes)
 and projects the selected matches onto their source spans. This preserves IDs
 but can differ from Python for anchored replacements and stripped whitespace.
-The HF pipeline translates an unescaped regex dot outside character
-classes to match any rune except LF. Other regex dialect differences may
-remain.
+In HF mode, whitespace splitting, stripping and regex `\s` and `\S` follow
+the Unicode White_Space property. An unescaped regex dot outside character
+classes matches any rune except LF. Other regex dialect differences may remain.
+
+HF mode truncates before applying the template. Left truncation keeps
+the suffix. For longest-first pair truncation, the originally longer input
+gets any odd remaining token, with ties going to the second input. When
+only one sequence may be truncated and it is too short, encoding throws
+`ArgumentError`. A zero content budget gives empty sequences. Nonzero
+truncation stride remains unsupported.
 
 The loader still accepts `precompiledMode` alone. Combining it with either
 new option throws `ArgumentError`. Read `normalizer.compatibilityMode` and
 `normalizer.offsetPolicy` directly. The old `normalizer.precompiledMode`
 getter throws `UnsupportedError` for the new dartDefault/HF combination.
-The snapshot reader accepts the old `hf_precompiled_mode` field. New snapshots
-write `hf_compatibility_mode` and `offset_policy` and omit default values.
+Use `HfCompatibilityMode.dartDefault` in place of the pre-release Dart
+name `legacy`. The snapshot reader accepts both the serialized `legacy`
+value and the old `hf_precompiled_mode` field. New snapshots write
+`hf_compatibility_mode` and `offset_policy` and omit default values.
 Unknown values and mixed schemas throw `FormatException`. Older readers may
 ignore the new fields. Keep the old snapshots for rollback. For snapshots
 missing templates or ordered operations, reload the original HF file.
@@ -441,7 +450,8 @@ missing templates or ordered operations, reload the original HF file.
 Install `tokenizers==0.23.3` and run `dart pub get`. Use the
 [NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json)
 for the Python checks. The default normalizer check permits the recorded
-Hangul and flag-only differences against exact default goldens. The extended comparison requires both HF settings.
+Hangul and flag-only differences against exact default goldens. The extended
+comparison requires both HF settings.
 
 ```bash
 python scripts/hf_normalizer_parity.py tokenizer.json
@@ -459,7 +469,16 @@ checker selects both HF settings. Both scripts also accept a single old
 ```bash
 dart run tool/fixtures.dart fetch all
 python scripts/hf_encoding_parity.py tokenizer.json --compatibility-mode huggingFace --offset-policy huggingFace --report encodings.json
+python scripts/hf_encoding_parity.py tokenizer.json --boundaries
+python scripts/hf_settings_parity.py
+python scripts/hf_default_compatibility.py tokenizer.json
 ```
+
+The boundary run adds disjoint Unicode inputs. The settings run compares
+single and pair encodings, expected errors and snapshot round trips. The
+default regression check hashes ordered inputs and all output fields except
+offsets against develop commit `46f81c3`. The comparison covers the pinned
+fixtures and inputs only.
 
 Rebuild the generated Unicode table with `python scripts/generate_grapheme_table.py DIR`.
 Place the three pinned UCD files listed in the generator in that directory.
@@ -769,6 +788,12 @@ Runtime additions and Hugging Face added tokens
 keep their existing matching rules.
 
 ### JSON snapshot compatibility
+
+Schema 1.1 saves padding and truncation settings, including dynamic batch
+padding, direction, token metadata and strategy. The reader accepts 1.0
+snapshots, which did not store those settings. Reapply runtime settings
+when loading an old snapshot. Unknown schema versions fail with a
+`FormatException`. Keep original snapshots for rollback to an older reader.
 
 New JSON snapshots preserve native BPE behavior with `native_bpe`,
 native Unigram matching with `native_unigram`,

@@ -51,7 +51,15 @@ def cases():
 def boundary_cases():
     """Additional V5 review inputs, disjoint from the original comparison."""
     seen = {(x, y, a) for _, x, y, a in cases()}
-    parts=['\t','\r','\n','\r\n','\x01','\x7f','\x00','\u00ad','\ufeff','\x85','\u00a0','\u200b','\u200d','\u2028','\u2029','\u3000',' ','  ','⠀','▁','ᄀ','ᅡ','ᆨ','각','ㄱㅏ','한','가','A','Ab','ａ','a','z','e\u0301','\u0301','\u0327','ﬃ','㍍','♥️','🌍','🧑🏾‍💻','🇰🇷','<mask>','<s>','<pad>','</s>','<unk>','<extra_id_0>','<0x61>','<bos>','<eos>']
+    parts = [
+        '\t', '\r', '\n', '\r\n', '\x01', '\x7f', '\x00', '\xad',
+        '\ufeff', '\x85', '\xa0', '\u200b', '\u200d', '\u2028', '\u2029', '\u3000',
+        ' ', '  ', '⠀', '▁', 'ᄀ', 'ᅡ', 'ᆨ', '각',
+        'ㄱㅏ', '한', '가', 'A', 'Ab', 'ａ', 'a', 'z',
+        'é', '́', '̧', 'ﬃ', '㍍', '♥️', '🌍', '🧑🏾\u200d💻',
+        '🇰🇷', '<mask>', '<s>', '<pad>', '</s>', '<unk>', '<extra_id_0>', '<0x61>',
+        '<bos>', '<eos>',
+    ]
     for first, second in itertools.product(parts, repeat=2):
         key = (first + second, None, None)
         if key not in seen:

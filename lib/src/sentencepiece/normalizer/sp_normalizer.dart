@@ -129,6 +129,30 @@ class SpNormalizer {
     return null;
   }
 
+  // A space fold preserves the first output rune. Other regexes or
+  // prepends could change it, so retain the complete search for those.
+  late final PrecompiledCharsmap? _prefixProbe =
+      compatibilityMode == HfCompatibilityMode.dartDefault &&
+          operations.isNotEmpty &&
+          operations.first.type == 'Precompiled' &&
+          operations.skip(1).every(_foldsSpaces)
+      ? _compiledOperations[0]
+      : null;
+
+  static bool _foldsSpaces(NormalizerOperation op) =>
+      op.type == 'Replace' &&
+      op.replacement == ' ' &&
+      (op.pattern == ' {2,}' || op.pattern == ' +');
+
+  bool mayStartWith(List<int> input, int start, int end, int first) {
+    if (first > 0x7f || input[start] == first) return true;
+    return _prefixProbe?.mayStartWithAscii(
+          String.fromCharCodes(input, start, end),
+          first,
+        ) ??
+        true;
+  }
+
   String normalize(String text) {
     if (text.isEmpty) return text;
 
@@ -157,10 +181,7 @@ class SpNormalizer {
               alignment: output,
               hfSource: spans,
               referenceOffsets: offsetPolicy == OffsetPolicy.huggingFace,
-              foldCrLf:
-                  next?.type == 'Replace' &&
-                  next!.replacement == ' ' &&
-                  (next.pattern == ' {2,}' || next.pattern == ' +'),
+              foldCrLf: next != null && _foldsSpaces(next),
             );
           } else {
             text = map.normalizeGraphemes(

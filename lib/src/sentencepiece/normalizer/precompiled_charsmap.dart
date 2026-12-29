@@ -177,6 +177,21 @@ class PrecompiledCharsmap {
     return decodeLiteralUtf8(output.takeBytes());
   }
 
+  /// Can any nonempty prefix of this window normalize to a string
+  /// starting with [ascii]? A miss excludes every shorter trie match.
+  /// For a hit covering only the first rune, all prefixes use the same
+  /// mapping. Deletions and longer hits require the full candidate search.
+  bool mayStartWithAscii(String window, int ascii) {
+    final bytes = utf8.encode(window);
+    if (bytes.first == ascii) return true;
+    if (_array.isEmpty) return false;
+    final hit = _prefixMatch(bytes, 0, null);
+    if (hit == null) return false;
+    return hit.$1 != _utf8CharLength(bytes.first) ||
+        hit.$2.isEmpty ||
+        hit.$2.first == ascii;
+  }
+
   /// HF probes the first trie leaf in a grapheme shorter than six UTF-8
   /// bytes. If that fails, or for longer clusters, it probes individual
   /// runes. A short-cluster hit consumes the whole cluster, even if the
