@@ -399,8 +399,17 @@ operations remain unsupported.
 
 In `tokenizers0233`, deleting the first control from `U+0001 A B` (three
 runes) gives A the span `[0, 1)`. Use one of the other modes for highlighting
-original text. The option only changes the Precompiled step. Special-token
-templates and other tokenizer behavior stay independent.
+original text. Special-token templates are independent of this option.
+
+For ordered HF normalizers, both opt-in modes match raw added tokens first,
+normalize each remaining segment once and match normalized added tokens
+inside the result. An added-only spelling cannot bypass a failed match via
+the model vocabulary. A spelling already in the base model remains usable.
+The default keeps the previous raw candidate search (up to 32 extra runes)
+and projects the selected matches onto their source spans. This preserves IDs
+but can differ from Python for anchored replacements and stripped whitespace.
+HF and Dart regular expression dialects can also differ, for example when
+matching a carriage return with a dot.
 
 Install `tokenizers==0.23.3` and run `dart pub get`. Use the
 [NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json)

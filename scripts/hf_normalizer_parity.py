@@ -51,6 +51,14 @@ def cases(pre):
     yield tiny("added", [pre, replace("A")], ["AB<X>AB", "<X>A🫠", "BA<X>ABA", "A<X>A"],
                added_tokens=[{"id": 4, "content": "<X>", "special": True, "normalized": False,
                               "single_word": False, "lstrip": False, "rstrip": False}])
+    added = dict(id=4, content="X", normalized=True, single_word=False,
+                 lstrip=False, rstrip=False, special=False)
+    yield tiny("normalized-added", [pre, replace("A")], ["AX", "🫠AX", "A"*40+"X"],
+               added_tokens=[added])
+    yield tiny("normalized-added", [pre, replace("AB", "X")], ["AB", "🫠AB"],
+               added_tokens=[added])
+    yield tiny("normalized-added", [pre], ["e\u0301", "Be\u0301"],
+               added_tokens=[dict(added, content="é")])
     # These are independent probes. The issue's downstream 54 strings are not published.
     real = ["", "a", " ", "  ", "   ", " A", "  A", "A  B", "a   b  c", "a  ", "a\tb",
             "hello\nworld", "hello\r\nworld", "ＡＢＣ", "A\u3000B", "a\xa0b", "ﬃ", "xﬃabc",
@@ -73,6 +81,15 @@ def boundaries(pre):
         return {"group": name, "spec": {"model": model, "normalizer": {
             "type": "Sequence", "normalizers": ops}}, "inputs": inputs}
 
+    added = dict(id=4, content="X", normalized=True, single_word=False,
+                 lstrip=False, rstrip=False, special=False)
+    for op, token in [(replace("^A"), added), (replace("A$"), added),
+                      ({"type": "Prepend", "prepend": "B"}, added),
+                      (replace("A"), dict(added, single_word=True, lstrip=True, rstrip=True))]:
+        inputs = ["".join(x) for n in range(4) for x in itertools.product("AB🫠X ", repeat=n)]
+        yield {"group": "added-boundary", "spec": {"model": MODEL, "normalizer": {
+            "type": "Sequence", "normalizers": [pre, op]}, "added_tokens": [token]},
+            "inputs": inputs}
     yield tiny("jamo", decomposed, [pre])
     yield tiny("composed", syllables, [pre])
     edges = ["", " ", "A", "🫠", "\r", "\n", "\r\n", "  ", "B ", "\t"]
@@ -122,6 +139,8 @@ def main():
             expected = [ref.normalizer.normalize_str(text), enc.ids, list(map(list, enc.offsets))]
             actual = next(results)
             rows.append(dict(group=g["group"], case=index, text=text, dart=actual, python=expected))
+    if sum(r["group"] == "issue78" for r in rows) != 30:
+        raise RuntimeError("Incomplete #78 regression coverage")
     if args.report:
         args.report.write_text(json.dumps(rows, indent=2), encoding="utf-8")
     for name, items in itertools.groupby(rows, key=lambda r: r["group"]):

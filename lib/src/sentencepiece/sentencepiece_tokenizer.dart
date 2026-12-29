@@ -1038,46 +1038,98 @@ class SentencePieceTokenizer {
     return [for (final token in _tokenizeWithMetadata(text)) token.token];
   }
 
-  List<_TokenizedPiece> _tokenizeWithMetadata(String original) {
-    final matches = _findAddedTokenMatches(original);
-    if (matches.isEmpty) return _tokenizeWithoutAddedTokens(original);
+  // Compatible mode keeps the original raw candidate selection (including
+  // its bounded search), since changing split points can change token IDs.
+  late final _rawPatterns = _addedPatterns(false);
+  late final _normalizedPatterns = _addedPatterns(true);
 
+  List<_AddedPattern> _addedPatterns(bool afterNormalization) => [
+    for (final token in addedTokenRules)
+      if ((_normalizer.matchNormalizedTokens && token.normalized) ==
+          afterNormalization)
+        (
+          token,
+          (token.normalized
+                  ? _normalizer.normalize(token.content)
+                  : token.content)
+              .runes
+              .toList(),
+        ),
+  ];
+
+  List<_TokenizedPiece> _tokenizeWithMetadata(String original) =>
+      _splitAddedTokens(original, _rawPatterns, null);
+
+  // Raw rules partition the input first. Ordered HF rules then operate on
+  // each normalized gap, including matches inside a one-to-many expansion.
+  // A normalized slice must never pass through anchored rules a second time.
+  List<_TokenizedPiece> _splitAddedTokens(
+    String text,
+    List<_AddedPattern> patterns,
+    List<(int, int)?>? source,
+  ) {
+    late final chars = text.runes.toList();
+    final matches = patterns.isEmpty
+        ? const <_AddedTokenMatch>[]
+        : _findAddedTokenMatches(chars, patterns, probeRaw: source == null);
+    if (matches.isEmpty) {
+      return source == null
+          ? _normalizeSegment(text)
+          : _encodeNormalized(text, source);
+    }
     final result = <_TokenizedPiece>[];
     var cursor = 0;
+    void gap(int end) {
+      if (cursor >= end) return;
+      final part = String.fromCharCodes(chars, cursor, end);
+      result.addAll(
+        source == null
+            ? _shiftTokenOffsets(_normalizeSegment(part), cursor)
+            : _encodeNormalized(part, source.sublist(cursor, end)),
+      );
+    }
+
     for (final match in matches) {
-      if (cursor < match.start) {
-        result.addAll(
-          _shiftTokenOffsets(
-            _tokenizeWithoutAddedTokens(
-              _sliceRunes(original, cursor, match.start),
-            ),
-            cursor,
-          ),
+      gap(match.start);
+      final start = match.start;
+      final end = match.end;
+      var offset = (start, end);
+      if (source != null) {
+        offset = (source[start]!.$1, source[end - 1]!.$2);
+      } else if (match.token.normalized && _normalizer.operations.isNotEmpty) {
+        // Project the selected legacy candidate without changing its extent
+        // for splitting. Explicitly stripped spaces still belong to the token.
+        final (_, spans) = _normalizer.normalizeWithAlignment(
+          String.fromCharCodes(chars, match.contentStart, match.contentEnd),
         );
+        if (spans.isNotEmpty) {
+          offset = (
+            match.contentStart > start
+                ? start
+                : match.contentStart + spans.first!.$1,
+            match.contentEnd < end ? end : match.contentStart + spans.last!.$2,
+          );
+        }
       }
       result.add(
         _TokenizedPiece(
           id: match.token.id,
           token: match.token.content,
-          offset: (match.start, match.end),
+          offset: offset,
           wordId: null,
         ),
       );
-      cursor = match.end;
+      cursor = end;
     }
-    if (cursor < original.runes.length) {
-      result.addAll(
-        _shiftTokenOffsets(
-          _tokenizeWithoutAddedTokens(_sliceRunes(original, cursor)),
-          cursor,
-        ),
-      );
-    }
+    gap(chars.length);
     return result;
   }
 
-  List<_TokenizedPiece> _tokenizeWithoutAddedTokens(String original) {
-    final chunks = _buildPipelineChunks(original);
+  List<_TokenizedPiece> _encodeNormalized(
+    String normalized,
+    List<(int, int)?> source,
+  ) {
+    final chunks = _buildPipelineChunks(normalized, source);
     final result = <_TokenizedPiece>[];
 
     for (final chunk in chunks) {
@@ -1159,35 +1211,34 @@ class SentencePieceTokenizer {
     ];
   }
 
-  List<_AddedTokenMatch> _findAddedTokenMatches(String text) {
-    if (addedTokenRules.isEmpty || text.isEmpty) return const [];
-
-    final chars = text.runes.toList();
+  List<_AddedTokenMatch> _findAddedTokenMatches(
+    List<int> chars,
+    List<_AddedPattern> patterns, {
+    required bool probeRaw,
+  }) {
     final matches = <_AddedTokenMatch>[];
+    final ordered = _normalizer.matchNormalizedTokens;
+    var whitespaceEnd = 0;
     var cursor = 0;
     while (cursor < chars.length) {
       _AddedTokenMatch? best;
-      for (final token in addedTokenRules) {
-        final normalizedContent = token.normalized
-            ? _normalizer.normalize(token.content)
-            : token.content;
-        final tokenChars = normalizedContent.runes.toList();
+      for (final (token, tokenChars) in patterns) {
         if (tokenChars.isEmpty) continue;
         final matchStart = cursor;
         var contentStart = cursor;
         if (token.lstrip) {
-          while (contentStart < chars.length &&
-              _isWhitespaceRune(chars[contentStart])) {
-            contentStart++;
+          if (whitespaceEnd < cursor) whitespaceEnd = cursor;
+          while (whitespaceEnd < chars.length &&
+              _isWhitespaceRune(chars[whitespaceEnd])) {
+            whitespaceEnd++;
           }
+          contentStart = whitespaceEnd;
         }
-        final contentEnd = _matchAddedTokenContent(
-          text,
-          chars,
-          contentStart,
-          normalizedContent,
-          normalized: token.normalized,
-        );
+        final contentEnd = probeRaw && token.normalized
+            ? _probeNormalizedContent(chars, contentStart, tokenChars)
+            : _startsWith(chars, contentStart, tokenChars)
+            ? contentStart + tokenChars.length
+            : null;
         if (contentEnd == null) continue;
         var end = contentEnd;
         if (token.rstrip) {
@@ -1195,12 +1246,15 @@ class SentencePieceTokenizer {
             end++;
           }
         }
+        final wordEnd = ordered ? contentEnd : end;
         if (token.singleWord &&
             ((contentStart > 0 && _isWordRune(chars[contentStart - 1])) ||
-                (end < chars.length && _isWordRune(chars[end])))) {
+                (wordEnd < chars.length && _isWordRune(chars[wordEnd])))) {
           continue;
         }
         final candidate = _AddedTokenMatch(
+          contentStart: contentStart,
+          contentEnd: contentEnd,
           start: matchStart,
           end: end,
           token: token,
@@ -1220,26 +1274,19 @@ class SentencePieceTokenizer {
     return matches;
   }
 
-  int? _matchAddedTokenContent(
-    String text,
+  int? _probeNormalizedContent(
     List<int> chars,
     int start,
-    String content, {
-    required bool normalized,
-  }) {
-    final contentChars = content.runes.toList();
-    if (!normalized) {
-      return _startsWith(chars, start, contentChars)
-          ? start + contentChars.length
-          : null;
-    }
-
+    List<int> contentChars,
+  ) {
+    final content = String.fromCharCodes(contentChars);
     // Most tokens match their raw spelling. Try that fast path before the
     // bounded normalization-aware search for compatibility with normalized
     // AddedToken entries such as full-width forms.
     if (_startsWith(chars, start, contentChars)) {
       final rawEnd = start + contentChars.length;
-      if (_normalizer.normalize(_sliceRunes(text, start, rawEnd)) == content) {
+      if (_normalizer.normalize(String.fromCharCodes(chars, start, rawEnd)) ==
+          content) {
         return rawEnd;
       }
     }
@@ -1249,19 +1296,24 @@ class SentencePieceTokenizer {
         ? start + maxLength
         : chars.length;
     for (var end = start + 1; end <= endLimit; end++) {
-      if (_normalizer.normalize(_sliceRunes(text, start, end)) == content) {
+      if (_normalizer.normalize(String.fromCharCodes(chars, start, end)) ==
+          content) {
         return end;
       }
     }
     return null;
   }
 
-  String _sliceRunes(String text, int start, [int? end]) {
-    final chars = text.runes.toList();
-    return String.fromCharCodes(chars.sublist(start, end));
-  }
+  // The HF single_word check uses Unicode word boundaries before stripping.
+  static final _word = RegExp(
+    r'[\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\u200c\u200d]',
+    unicode: true,
+  );
 
   bool _isWordRune(int rune) {
+    if (_normalizer.matchNormalizedTokens) {
+      return _word.hasMatch(String.fromCharCode(rune));
+    }
     return rune == 0x5F ||
         rune >= 0x30 && rune <= 0x39 ||
         rune >= 0x41 && rune <= 0x5A ||
@@ -1269,7 +1321,7 @@ class SentencePieceTokenizer {
         rune > 0x7F && !_isWhitespaceRune(rune);
   }
 
-  List<_PipelineChunk> _buildPipelineChunks(String original) {
+  List<_TokenizedPiece> _normalizeSegment(String original) {
     final spec = _preTokenizer;
     final ordered = _normalizer.operations.isNotEmpty;
     final native =
@@ -1277,14 +1329,30 @@ class SentencePieceTokenizer {
         (_algorithm is UnigramAlgorithm || _normalizer.nativeBpe);
     late final String normalized;
     final List<(int, int)?> source;
-    late final chars = normalized.runes.toList();
     if (ordered || native) {
       (normalized, source) = _normalizer.normalizeWithAlignment(original);
     } else {
       // Only legacy flag-based pipelines need post-hoc alignment.
       normalized = _normalizer.normalize(original);
-      source = _alignNormalizedText(original, normalized, chars);
+      source = _alignNormalizedText(
+        original,
+        normalized,
+        normalized.runes.toList(),
+      );
     }
+    if (_normalizedPatterns.isNotEmpty) {
+      return _splitAddedTokens(normalized, _normalizedPatterns, source);
+    }
+    return _encodeNormalized(normalized, source);
+  }
+
+  List<_PipelineChunk> _buildPipelineChunks(
+    String normalized,
+    List<(int, int)?> source,
+  ) {
+    final spec = _preTokenizer;
+    final ordered = _normalizer.operations.isNotEmpty;
+    late final chars = normalized.runes.toList();
     if (spec == null) {
       return [
         _PipelineChunk(text: normalized, alignment: source, wordId: null),
@@ -1543,8 +1611,9 @@ class SentencePieceTokenizer {
     return true;
   }
 
+  static final _whitespace = RegExp(r'^\s$');
   bool _isWhitespaceRune(int rune) =>
-      RegExp(r'^\s$').hasMatch(String.fromCharCode(rune));
+      _whitespace.hasMatch(String.fromCharCode(rune));
 
   bool _equivalentRune(int source, int normalized) {
     if (source == normalized) return true;
@@ -1579,12 +1648,18 @@ class _TokenizedPiece {
   });
 }
 
+typedef _AddedPattern = (SpAddedToken, List<int>);
+
 class _AddedTokenMatch {
   final int start;
   final int end;
   final SpAddedToken token;
+  final int contentStart;
+  final int contentEnd;
 
   const _AddedTokenMatch({
+    required this.contentStart,
+    required this.contentEnd,
     required this.start,
     required this.end,
     required this.token,

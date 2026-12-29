@@ -444,12 +444,15 @@ class TokenizerJsonLoader {
       addedTokens: rules,
       config: finalConfig,
     );
+    final ruleIds = {for (final rule in rules) rule.id};
     for (final id in addedIds) {
       tokenizer.vocab.addTokenAtId(
         pieces[id],
         id,
         score: scores[id],
         special: types[id] == PieceType.control.value,
+        ruleOnly:
+            tokenizer.normalizer.matchNormalizedTokens && ruleIds.contains(id),
       );
     }
     return tokenizer;

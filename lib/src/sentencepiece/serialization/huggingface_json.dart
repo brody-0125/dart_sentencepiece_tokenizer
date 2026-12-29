@@ -872,6 +872,7 @@ class HuggingFaceTokenizerLoader {
         token.content,
         token.id,
         special: token.special,
+        ruleOnly: tokenizer.normalizer.matchNormalizedTokens,
       );
     }
   }

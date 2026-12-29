@@ -19,6 +19,9 @@ class SpNormalizer {
   final PrecompiledCharsmap? _charsmap;
   final Iterable<TrieMatch> Function(String)? _userDefinedMatches;
 
+  bool get matchNormalizedTokens =>
+      operations.isNotEmpty && precompiledMode != HfPrecompiledMode.compatible;
+
   /// Ordered Hugging Face normalizer operations, when present.
   final List<NormalizerOperation> operations;
   final Map<int, PrecompiledCharsmap> _compiledOperations = {};
