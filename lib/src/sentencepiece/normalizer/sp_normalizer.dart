@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../trie.dart';
 import '../model/model_proto.dart';
+import 'hf_regex.dart';
 import 'precompiled_charsmap.dart';
 
 /// SentencePiece whitespace replacement character.
@@ -206,7 +207,10 @@ class SpNormalizer {
               'Replace normalizer is missing pattern or replacement',
             );
           }
-          final regex = _patterns[i] ??= RegExp(pattern, unicode: true);
+          final regex = _patterns[i] ??= compileReplacePattern(
+            pattern,
+            compatibilityMode,
+          );
           if (spans == null) {
             text = text.replaceAll(regex, replacement);
           } else {

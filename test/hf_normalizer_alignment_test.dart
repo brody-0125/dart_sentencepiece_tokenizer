@@ -46,6 +46,31 @@ SentencePieceTokenizer _model(
 }, compatibilityMode: mode);
 
 void main() {
+  test('escaped punctuation loads directly and from 1.0 snapshots', () {
+    for (final c in '- #:_!%,;a'.split('')) {
+      final ops = [_map, _replace('\\$c', 'B')];
+      final t = _model(ops);
+      final old = jsonDecode(t.toJson()) as Map<String, dynamic>;
+      old['version'] = '1.0';
+      final restored = TokenizerJsonLoader.fromJsonString(jsonEncode(old));
+      final input = 'A${c}A';
+      for (final tokenizer in [t, restored]) {
+        expect(tokenizer.encode(input).ids, [0, 1, 0]);
+      }
+      final hf = _model(ops, mode: HfCompatibilityMode.huggingFace);
+      expect(hf.normalizer.normalize(input), c == 'a' ? 'AaA' : 'ABA');
+    }
+  });
+
+  test('HF regex preserves escaped backslashes, ranges and bell', () {
+    final t = _model([
+      _replace(r'\\-', 'Y'),
+      _replace(r'[A-C\-]', 'X'),
+      _replace(r'\a', 'Z'),
+    ], mode: HfCompatibilityMode.huggingFace);
+    expect(t.normalizer.normalize('BC-\\-\x07'), 'XXXYZ');
+  });
+
   // Independent goldens for the surviving rune indices in issue #78.
   const inputs = ['AA', '🫠AA', 'BAAB', 'A🫠A', 'A', ''];
   const survivors = <String, List<List<int>>>{
