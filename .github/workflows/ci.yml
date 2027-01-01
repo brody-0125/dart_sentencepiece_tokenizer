@@ -119,6 +119,7 @@ jobs:
       - name: Check default goldens and strict HF parity
         run: |
           python scripts/hf_default_compatibility.py "$NLLB_TOKENIZER_JSON"
+          dart test test/hf_bpe_pairs_test.dart test/hf_bpe_fuse_unk_test.dart
           python scripts/hf_edge_parity.py "$NLLB_TOKENIZER_JSON"
           python scripts/hf_normalizer_parity.py "$NLLB_TOKENIZER_JSON"
           python scripts/hf_normalizer_parity.py "$NLLB_TOKENIZER_JSON" --compatibility-mode huggingFace --offset-policy huggingFace --extended

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'hf_bpe_rules.dart';
+
 /// SentencePiece token type. Values match proto enum.
 enum PieceType {
   normal(1),
@@ -94,6 +96,7 @@ class TrainerSpec {
   final String padPiece;
   final bool byteFallback;
   final bool fuseUnk;
+  final HfBpeRules? hfBpe;
 
   /// Native Unigram reserves UNKNOWN and CONTROL for output and lookup.
   /// HF and older snapshots allow these labels in ordinary input.
@@ -118,6 +121,7 @@ class TrainerSpec {
     this.padPiece = '<pad>',
     this.byteFallback = false,
     this.fuseUnk = false,
+    this.hfBpe,
     this.nativeUnigram = false,
     this.nativeBpe = false,
     this.treatWhitespaceAsSuffix = false,

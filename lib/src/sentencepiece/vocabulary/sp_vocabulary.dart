@@ -1,7 +1,8 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../trie.dart';
+import '../algorithm/hf_bpe.dart';
+import '../model/hf_bpe_rules.dart';
 import '../model/model_proto.dart';
 
 class SpVocabulary {
@@ -18,6 +19,7 @@ class SpVocabulary {
   final bool nativeUnigram;
   final bool nativeBpe;
   final bool fuseBpeUnknowns;
+  final HfBpeRules? hfBpe;
   final HfUnigramDecoder? hfUnigramDecoder;
   final int unkId;
   int bosId;
@@ -49,6 +51,7 @@ class SpVocabulary {
     required this.nativeUnigram,
     required this.nativeBpe,
     required this.fuseBpeUnknowns,
+    required this.hfBpe,
     required this.hfUnigramDecoder,
     required this.unkId,
     required this.bosId,
@@ -136,9 +139,10 @@ class SpVocabulary {
       byteToId: byteToId,
       nativeUnigram: nativeUnigram,
       nativeBpe: nativeBpe,
+      hfBpe: spec.hfBpe,
       fuseBpeUnknowns: nativeBpe
           ? !spec.byteFallback
-          : spec.isBpe && spec.fuseUnk,
+          : spec.hfBpe != null && spec.fuseUnk,
       hfUnigramDecoder: spec.hfUnigramDecoder,
       unkId: unkId,
       bosId: spec.bosId,
@@ -193,10 +197,8 @@ class SpVocabulary {
     List<int> Function(String) merge, {
     void Function(int id, int start, int end)? emit,
   }) {
+    if (hfBpe != null) return tokenizeHfBpe(this, text, emit);
     assert(emit == null || fuseBpeUnknowns);
-    if (fuseBpeUnknowns && !nativeBpe) {
-      return _tokenizeHfFused(text, merge, emit);
-    }
     final ids = _mergeBpe(text, merge);
     if (!fuseBpeUnknowns) return ids;
 
@@ -221,79 +223,6 @@ class SpVocabulary {
       }
     }
     ids.length = write;
-    return ids;
-  }
-
-  // HF fuses missing input symbols before merging. A known symbol can
-  // itself have unkId, so the output IDs cannot identify unknown runs.
-  List<int> _tokenizeHfFused(
-    String text,
-    List<int> Function(String) merge,
-    void Function(int, int, int)? emit,
-  ) {
-    final ids = <int>[];
-    var cursor = 0;
-    var knownStart = 0;
-    int? unknownStart;
-
-    void flushKnown(int end) {
-      if (knownStart == end) return;
-      for (final id in merge(text.substring(knownStart, end))) {
-        ids.add(id);
-        final next = cursor + idToPiece(id).runes.length;
-        emit?.call(id, cursor, next);
-        cursor = next;
-      }
-    }
-
-    void flushUnknown() {
-      if (unknownStart == null) return;
-      ids.add(unkId);
-      emit?.call(unkId, unknownStart!, cursor);
-      unknownStart = null;
-    }
-
-    final runes = text.runes.iterator;
-    while (runes.moveNext()) {
-      final index = runes.rawIndex;
-      if (index < knownStart) continue;
-      final frozen = _userDefined?.findLongestPrefix(text, index);
-      if (frozen != null) {
-        flushKnown(index);
-        flushUnknown();
-        ids.add(frozen.tokenId);
-        final next = cursor + text.substring(index, frozen.end).runes.length;
-        emit?.call(frozen.tokenId, cursor, next);
-        cursor = next;
-        knownStart = frozen.end;
-        continue;
-      }
-
-      final char = String.fromCharCode(runes.current);
-      if (modelPieceId(char) != null) {
-        flushUnknown();
-        continue;
-      }
-
-      flushKnown(index);
-      knownStart = index + char.length;
-      // Keep partial byte sequences aligned to the same rune. Only
-      // characters with no available byte tokens join the unknown run.
-      final bytes = hasByteFallback ? utf8.encode(char) : null;
-      if (bytes != null && bytes.any((b) => valueToByteToken(b) != null)) {
-        flushUnknown();
-        for (final byte in bytes) {
-          final id = valueToByteToken(byte) ?? unkId;
-          ids.add(id);
-          emit?.call(id, cursor, cursor + 1);
-        }
-      } else {
-        unknownStart ??= cursor;
-      }
-      cursor++;
-    }
-    flushKnown(text.length);
-    flushUnknown();
     return ids;
   }
 
