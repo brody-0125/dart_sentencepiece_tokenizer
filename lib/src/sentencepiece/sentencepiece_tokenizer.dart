@@ -8,6 +8,7 @@ import 'algorithm/tokenization_algorithm.dart';
 import 'algorithm/unigram_algorithm.dart';
 import 'hf_template.dart';
 import 'literal_utf8.dart';
+import 'model/hf_bpe_rules.dart';
 import 'model/model_proto.dart';
 import 'model/sentencepiece_model.dart';
 import 'normalizer/sp_normalizer.dart';
@@ -193,6 +194,12 @@ class SentencePieceTokenizer {
     SentencePieceConfig config, {
     List<SpAddedToken> addedTokens = const [],
   }) {
+    if (model.trainerSpec.isBpe &&
+        (model.normalizerSpec.compatibilityMode ==
+                HfCompatibilityMode.huggingFace) !=
+            (model.trainerSpec.hfBpe != null)) {
+      throw const FormatException('HF BPE requires an explicit merge table');
+    }
     final vocab = SpVocabulary.fromModel(model);
     final normalizer = SpNormalizer.fromSpec(
       model.normalizerSpec,
@@ -1256,7 +1263,8 @@ class SentencePieceTokenizer {
         continue;
       }
 
-      if (algorithm is BpeAlgorithm && vocab.fuseBpeUnknowns) {
+      if (algorithm is BpeAlgorithm &&
+          (vocab.hfBpe != null || vocab.fuseBpeUnknowns)) {
         algorithm.tokenize(chunk.text, emit: append);
         continue;
       }
@@ -1926,6 +1934,7 @@ class _SerializableModelData {
   final bool treatWhitespaceAsSuffix;
   final HfUnigramDecoder? hfUnigramDecoder;
   final bool fuseUnk;
+  final (Uint32List, bool, bool)? hfBpe;
   final ModelType modelType;
   final bool addDummyPrefix;
   final bool removeExtraWhitespaces;
@@ -1964,6 +1973,7 @@ class _SerializableModelData {
     required this.treatWhitespaceAsSuffix,
     required this.hfUnigramDecoder,
     required this.fuseUnk,
+    required this.hfBpe,
     required this.modelType,
     required this.addDummyPrefix,
     required this.removeExtraWhitespaces,
@@ -2016,6 +2026,10 @@ class _SerializableModelData {
       treatWhitespaceAsSuffix: tokenizer.normalizer.treatWhitespaceAsSuffix,
       hfUnigramDecoder: tokenizer.vocab.hfUnigramDecoder,
       fuseUnk: tokenizer.fuseUnknownTokens,
+      hfBpe: switch (tokenizer.vocab.hfBpe) {
+        final rules? => (rules.pack(), rules.ignoreMerges, rules.hasUnknown),
+        null => null,
+      },
       modelType: tokenizer.modelType,
       addDummyPrefix: tokenizer._normalizer.addDummyPrefix,
       removeExtraWhitespaces: tokenizer._normalizer.removeExtraWhitespaces,
@@ -2108,6 +2122,15 @@ class _SerializableModelData {
         treatWhitespaceAsSuffix: treatWhitespaceAsSuffix,
         hfUnigramDecoder: hfUnigramDecoder,
         fuseUnk: fuseUnk,
+        hfBpe: switch (hfBpe) {
+          final table? => HfBpeRules.restore(
+            table.$1,
+            table.$2,
+            table.$3,
+            pieces,
+          ),
+          null => null,
+        },
       ),
       normalizerSpec: NormalizerSpec(
         name: normalizerName,

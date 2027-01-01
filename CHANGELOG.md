@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added independent `HfCompatibilityMode` and `OffsetPolicy` loader options.
   The defaults are `dartDefault` and `original`. Select `huggingFace` for both
   to reproduce the tested Hugging Face tokenizers 0.23.3 behavior.
+- HF mode respects ordered BPE pairs, including byte and unknown symbols,
+  and writes schema 1.2 snapshots. Reload the original HF JSON to replace
+  snapshots from earlier development builds (#82).
 - Snapshot schema 1.1 stores padding, truncation, template and alignment
   settings. The reader still accepts version 1.0.
 

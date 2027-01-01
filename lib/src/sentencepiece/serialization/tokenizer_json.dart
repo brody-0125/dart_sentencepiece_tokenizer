@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../hf_template.dart';
+import '../model/hf_bpe_rules.dart';
 import '../model/model_proto.dart';
 import '../sentencepiece_tokenizer.dart';
 import 'huggingface_json.dart';
 
 /// JSON schema version for tokenizer serialization.
 const String kTokenizerJsonVersion = '1.1';
+const _hfVersion = '1.2';
 
 /// JSON serialization extension for SentencePieceTokenizer.
 extension SentencePieceTokenizerJson on SentencePieceTokenizer {
@@ -42,9 +44,15 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
   }
 
   Map<String, dynamic> _toJsonMap() {
+    final hf = normalizer.compatibilityMode == HfCompatibilityMode.huggingFace;
     final addedIds = vocab.getAddedVocab().values.toList();
     return {
-      'version': kTokenizerJsonVersion,
+      'version': hf ? _hfVersion : kTokenizerJsonVersion,
+      if (vocab.hfBpe case final rules?) ...{
+        'hf_merges': rules.pack(),
+        'ignore_merges': rules.ignoreMerges,
+        'has_unknown': rules.hasUnknown,
+      },
       'model_type': modelType.name,
       if (padding case final pad?)
         'padding': {
@@ -64,7 +72,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
         },
       'vocab': {
         'pieces': vocab.pieces,
-        'scores': vocab.scores.toList(),
+        (hf ? 'piece_scores' : 'scores'): vocab.scores.toList(),
         'types': List.generate(vocab.size, (i) => vocab.getType(i).value),
         if (addedIds.isNotEmpty) 'added_ids': addedIds,
       },
@@ -245,7 +253,9 @@ class TokenizerJsonLoader {
       throw const FormatException('Missing version in tokenizer JSON');
     }
 
-    if (version != '1.0' && version != kTokenizerJsonVersion) {
+    if (version != '1.0' &&
+        version != kTokenizerJsonVersion &&
+        version != _hfVersion) {
       throw FormatException('Unsupported snapshot version: $version');
     }
 
@@ -265,7 +275,8 @@ class TokenizerJsonLoader {
       throw const FormatException('Missing vocab in tokenizer JSON');
     }
     final rawPieces = vocabData['pieces'] as List?;
-    final rawScores = vocabData['scores'] as List?;
+    final rawScores =
+        vocabData[version == _hfVersion ? 'piece_scores' : 'scores'] as List?;
     final rawTypes = vocabData['types'] as List?;
     if (rawPieces == null || rawScores == null || rawTypes == null) {
       throw const FormatException(
@@ -309,6 +320,28 @@ class TokenizerJsonLoader {
     final escapeWhitespaces =
         normalizerData['escape_whitespaces'] as bool? ?? true;
     final (compatibilityMode, offsetPolicy) = _readPolicies(normalizerData);
+    final hf = compatibilityMode == HfCompatibilityMode.huggingFace;
+    if (hf != (version == _hfVersion) ||
+        (hf &&
+            (vocabData.containsKey('scores') ||
+                !ModelType.values.any((t) => t.name == modelTypeStr)))) {
+      throw const FormatException(
+        'Incompatible HF snapshot. Reload the original tokenizer.json.',
+      );
+    }
+    final strictBpe = hf && modelType == ModelType.bpe;
+    if (!strictBpe && data.containsKey('hf_merges') ||
+        hf && data['native_bpe'] == true) {
+      throw const FormatException('Inconsistent HF BPE metadata');
+    }
+    final bpeRules = strictBpe
+        ? HfBpeRules.restore(
+            data['hf_merges'],
+            data['ignore_merges'],
+            data['has_unknown'],
+            pieces,
+          )
+        : null;
     final normalizerName = normalizerData['normalizer_name'] as String? ?? '';
     Uint8List? precompiledCharsmap;
     final charsmapB64 = normalizerData['precompiled_charsmap'] as String?;
@@ -477,10 +510,9 @@ class TokenizerJsonLoader {
         nativeBpe: nativeBpe,
         treatWhitespaceAsSuffix: suffix,
         hfUnigramDecoder: decoder,
+        hfBpe: bpeRules,
         fuseUnk:
-            (modelType != ModelType.bpe ||
-                (compatibilityMode == HfCompatibilityMode.huggingFace &&
-                    data['native_bpe'] != null)) &&
+            (modelType != ModelType.bpe || strictBpe) &&
             (data['fuse_unk'] as bool? ?? false),
       ),
       normalizerSpec: NormalizerSpec(
@@ -516,7 +548,7 @@ class TokenizerJsonLoader {
             tokenizer.normalizer.matchNormalizedTokens && ruleIds.contains(id),
       );
     }
-    if (version == kTokenizerJsonVersion) {
+    if (version == kTokenizerJsonVersion || version == _hfVersion) {
       _restoreSettings(tokenizer, data);
     }
     return tokenizer;

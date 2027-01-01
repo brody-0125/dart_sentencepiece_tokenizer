@@ -514,6 +514,15 @@ If a BPE export uses a vocabulary array, use the original SentencePiece
 protobuf or obtain a compatible export that preserves token IDs and merge
 order. Relabeling the model as Unigram changes the algorithm.
 
+In `HfCompatibilityMode.huggingFace`, BPE merges only the listed ordered ID
+pairs in rank order. An empty list disables pair merges. With `ignore_merges`
+enabled, a complete pre-token found in the vocabulary takes precedence.
+Byte fallback requires `model.byte_fallback: true`. Unknown characters without
+a fallback or configured unknown token are omitted. Nonzero dropout,
+nonempty affixes, invalid merges and sparse vocabulary IDs are unsupported
+and fail at load. Validate token IDs and lengths before switching an existing
+embedding index to HF mode.
+
 **Upgrading BPE indexes from 1.4.4.** The default preserves separate unknown
 IDs for HF BPE. In `HfCompatibilityMode.huggingFace`, `model.fuse_unk: true`
 combines adjacent unknowns. For the pinned NLLB model, `𐐀🫠` produces
@@ -816,7 +825,11 @@ keep their existing matching rules.
 
 ### JSON snapshot compatibility
 
-Schema 1.1 saves padding and truncation settings, including dynamic batch
+HF mode writes schema 1.2 with `vocab.piece_scores` and, for BPE, a required
+ranked merge table. Older readers reject these files. Regenerate snapshots
+from unreleased HF builds using the original tokenizer JSON.
+
+Default mode still writes schema 1.1. Schema 1.1 saves padding and truncation settings, including dynamic batch
 padding, direction, token metadata and strategy. The reader accepts 1.0
 snapshots, which did not store those settings. Reapply runtime settings
 when loading an old snapshot. Unknown schema versions fail with a

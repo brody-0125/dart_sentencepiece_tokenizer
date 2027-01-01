@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../hf_template.dart';
+import '../model/hf_bpe_rules.dart';
 import '../model/model_proto.dart';
 import '../normalizer/hf_regex.dart';
 import '../normalizer/precompiled_charsmap.dart';
@@ -308,9 +309,15 @@ class HuggingFaceTokenizerLoader {
       throw const FormatException('Missing vocab in HuggingFace BPE model');
     }
 
-    final rawMerges = modelData['merges'] as List? ?? [];
+    final rules = meta.compatibilityMode == HfCompatibilityMode.huggingFace
+        ? HfBpeRules.parse(modelData, rawVocab)
+        : null;
+    final rawMerges = rules == null
+        ? modelData['merges'] as List? ?? []
+        : const [];
     final byteFallback =
-        modelData['byte_fallback'] as bool? ?? meta.decoder.usesBytes;
+        modelData['byte_fallback'] as bool? ??
+        (rules == null && meta.decoder.usesBytes);
 
     final mergeScores = <String, double>{};
     for (var i = 0; i < rawMerges.length; i++) {
@@ -385,6 +392,7 @@ class HuggingFaceTokenizerLoader {
         byteFallback,
         meta.compatibilityMode == HfCompatibilityMode.huggingFace &&
             (modelData['fuse_unk'] as bool? ?? false),
+        rules,
       ),
       normalizerSpec: _buildNormalizerSpec(meta),
       preTokenizerSpec: meta.preTokenizer,
@@ -397,8 +405,9 @@ class HuggingFaceTokenizerLoader {
     int vocabSize,
     int unkId,
     bool byteFallback,
-    bool fuseUnk,
-  ) {
+    bool fuseUnk, [
+    HfBpeRules? rules,
+  ]) {
     return TrainerSpec(
       modelType: modelType,
       vocabSize: vocabSize,
@@ -411,6 +420,7 @@ class HuggingFaceTokenizerLoader {
       eosPiece: meta.eosPiece,
       padPiece: meta.padPiece,
       byteFallback: byteFallback,
+      hfBpe: rules,
       fuseUnk: fuseUnk,
       hfUnigramDecoder: modelType == ModelType.unigram ? meta.decoder : null,
     );

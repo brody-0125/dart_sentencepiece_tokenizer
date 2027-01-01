@@ -133,14 +133,13 @@ void main() {
     );
   });
 
-  // With an incomplete byte alphabet, keep the library's source-order
-  // contract even if a successful fallback follows an unknown run.
-  test('a byte sequence separates unknown runs in source order', () {
+  // tokenizers 0.23.3 buffers pending unknowns during byte fallback.
+  test('partial byte alphabet matches HF pending unknown order', () {
     final t = _model(true, bytes: true);
     for (final model in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
       final e = model.encode('xxé🫠🫠b', addSpecialTokens: false);
-      expect(e.ids, [3, 5, 6, 3, 1]);
-      expect(e.offsets, [(0, 2), (2, 3), (2, 3), (3, 5), (5, 6)]);
+      expect(e.ids, [5, 6, 3, 1]);
+      expect(e.offsets, [(0, 1), (1, 2), (2, 5), (5, 6)]);
     }
   });
 

@@ -192,7 +192,7 @@ void main() {
     (HfPrecompiledMode.grapheme, _hf, _source),
     (HfPrecompiledMode.tokenizers0233, _hf, _edits),
   ]) {
-    test('V4 calls and serialized $old migrate to the split API', () {
+    test('V4 $old calls migrate and only default snapshots remain valid', () {
       final oldCall = HuggingFaceTokenizerLoader.fromMap(
         _spec,
         precompiledMode: old,
@@ -208,6 +208,14 @@ void main() {
         ..remove('hf_compatibility_mode')
         ..remove('offset_policy')
         ..['hf_precompiled_mode'] = old.name;
+      if (mode == _hf) {
+        expect(oldCall.toJson(), split.toJson());
+        expect(
+          () => TokenizerJsonLoader.fromJsonString(jsonEncode(data)),
+          throwsFormatException,
+        );
+        return;
+      }
       final restored = TokenizerJsonLoader.fromJsonString(jsonEncode(data));
       expect(restored.normalizer.precompiledMode, old);
       expect(restored.toJson(), split.toJson());
@@ -232,7 +240,7 @@ void main() {
     );
   });
   test(
-    'snapshot 1.1 restores runtime settings, dynamic padding and disabled options',
+    'snapshot 1.2 restores runtime settings, dynamic padding and disabled options',
     () async {
       final t =
           HuggingFaceTokenizerLoader.fromMap(
@@ -253,7 +261,7 @@ void main() {
               strategy: TruncationStrategy.onlyFirst,
             );
       final r = TokenizerJsonLoader.fromJsonString(t.toJson());
-      expect(jsonDecode(t.toJson())['version'], '1.1');
+      expect(jsonDecode(t.toJson())['version'], '1.2');
       expect(r.toJson(), t.toJson());
       expect(r.padding?.length, isNull);
       expect(r.truncation?.strategy, TruncationStrategy.onlyFirst);
