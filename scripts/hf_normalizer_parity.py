@@ -169,6 +169,7 @@ def main():
         print(r)
     # Only the ID-preserving mode retains the original Hangul normalization.
     known = {
+        "🫠🫠": ["🫠🫠", [248059, 3, 3], [[0, 1], [0, 1], [1, 2]]],
         "한글": ["한글", [2180, 250636], [[0, 1], [3, 4]]],
     }
     if mode != "dartDefault":

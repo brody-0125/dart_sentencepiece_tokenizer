@@ -383,7 +383,8 @@ class HuggingFaceTokenizerLoader {
         vocabSize,
         unkId,
         byteFallback,
-        modelData['fuse_unk'] as bool? ?? false,
+        meta.compatibilityMode == HfCompatibilityMode.huggingFace &&
+            (modelData['fuse_unk'] as bool? ?? false),
       ),
       normalizerSpec: _buildNormalizerSpec(meta),
       preTokenizerSpec: meta.preTokenizer,

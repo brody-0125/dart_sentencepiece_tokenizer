@@ -496,8 +496,8 @@ python scripts/hf_edge_parity.py tokenizer.json
 The boundary run adds disjoint Unicode inputs. The settings run compares
 single and pair encodings, expected errors and snapshot round trips. The
 default regression check hashes ordered inputs and all output fields except
-offsets against develop commit `46f81c3`. The edge check uses the same
-commit's ID digest for 1,550 small BPE examples. It also compares the
+offsets against published 1.4.4 across 12 models. The edge check uses the
+develop `46f81c3` ID digest for 1,550 small BPE examples. It also compares the
 nine HF fields against Python, checks single-item HF batches and verifies
 snapshot round trips. These checks cover the pinned fixtures and inputs only.
 
@@ -514,21 +514,11 @@ If a BPE export uses a vocabulary array, use the original SentencePiece
 protobuf or obtain a compatible export that preserves token IDs and merge
 order. Relabeling the model as Unigram changes the algorithm.
 
-**Upgrading BPE indexes from 1.4.4.** The default tracks develop
-(`46f81c3`), which already honors `model.fuse_unk` (#76). The published
-1.4.4 loader ignored that flag for HF BPE. With the pinned NLLB JSON,
-two unknown characters in `𐐀🫠` now produce one unknown ID. If your index
-requires the previous IDs, load your 1.4.4 package snapshot or explicitly
-disable fusion on a private copy of the BPE model before loading it.
-Recompute offsets after upgrading. Keep the original HF file for Python
-comparisons.
-
-```dart
-final copy = jsonDecode(hfJson) as Map<String, dynamic>;
-final model = copy['model'] as Map<String, dynamic>;
-if (model['type'] == 'BPE') model['fuse_unk'] = false;
-final tokenizer = HuggingFaceTokenizerLoader.fromMap(copy);
-```
+**Upgrading BPE indexes from 1.4.4.** The default preserves separate unknown
+IDs for HF BPE. In `HfCompatibilityMode.huggingFace`, `model.fuse_unk: true`
+combines adjacent unknowns. For the pinned NLLB model, `𐐀🫠` produces
+`[248059, 3, 3]` by default and `[248059, 3]` in HF mode without special tokens.
+Recompute cached offsets after upgrading.
 
 Hugging Face Unigram reads `model.byte_fallback` for encoding. If omitted,
 it defaults to `false`. Files that previously relied on a `ByteFallback`

@@ -8,10 +8,11 @@ import 'package:test/test.dart';
 
 SentencePieceTokenizer _model(
   bool? fuse, {
+  HfCompatibilityMode mode = HfCompatibilityMode.huggingFace,
   bool added = false,
   bool bytes = false,
   String unk = '<unk>',
-}) => TokenizerJsonLoader.fromJsonString(
+}) => HuggingFaceTokenizerLoader.fromJsonString(
   jsonEncode({
     if (added)
       'added_tokens': [
@@ -34,9 +35,23 @@ SentencePieceTokenizer _model(
       'merges': ['한 a'],
     },
   }),
+  compatibilityMode: mode,
 );
 
 void main() {
+  test('1.4.4 default keeps adjacent unknown IDs across routes', () async {
+    final t = _model(true, mode: HfCompatibilityMode.dartDefault);
+    for (final model in [t, TokenizerJsonLoader.fromJsonString(t.toJson())]) {
+      expect(model.fuseUnknownTokens, isFalse);
+      expect(model.encode('xx').ids, [3, 3]);
+      expect(BpeAlgorithmOptimized(vocab: model.vocab).tokenize('xx'), [3, 3]);
+      final batch = await model.encodeBatchParallel([
+        'xx',
+        'xxx',
+      ], numWorkers: 2);
+      expect(batch.last.ids, [3, 3, 3]);
+    }
+  });
   for (final flag in [true, false, null]) {
     test('HF BPE fuse_unk=$flag preserves rune spans across routes', () async {
       final t = _model(flag);
@@ -140,7 +155,16 @@ void main() {
         sha256.convert(bytes).toString(),
         'e316b82de11d0f951f370943b3c438311629547285129b0b81dadabd01bca665',
       );
-      final t = TokenizerJsonLoader.fromJsonString(utf8.decode(bytes));
+      final legacy = TokenizerJsonLoader.fromJsonString(utf8.decode(bytes));
+      expect(legacy.encode('𐐀🫠', addSpecialTokens: false).ids, [
+        248059,
+        3,
+        3,
+      ]);
+      final t = HuggingFaceTokenizerLoader.fromJsonString(
+        utf8.decode(bytes),
+        compatibilityMode: HfCompatibilityMode.huggingFace,
+      );
       for (final (input, ids, offsets) in [
         ('🫠🫠', [248059, 3], [(0, 1), (0, 2)]),
         ('한글🫠🫠', [2180, 250636, 3], [(0, 1), (1, 2), (2, 4)]),
