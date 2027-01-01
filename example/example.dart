@@ -1,5 +1,8 @@
 // ignore_for_file: avoid_print
 
+// This example uses a native tokenizer.model. For HF JSON and snapshots,
+// run dart run example/migrate_1_5.dart without any model files.
+
 import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
 
 void main() async {
@@ -40,6 +43,11 @@ void main() async {
 
   final paddedEncoding = tokenizer.encode('Short text');
   print('Padded length: ${paddedEncoding.length}'); // 32
+
+  // Settings persist until cleared, including across 1.5.0 snapshot reloads.
+  tokenizer
+    ..noPadding()
+    ..noTruncation();
 
   // Offset mapping
   const text = 'Hello world';

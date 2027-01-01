@@ -40,7 +40,7 @@ tokenization algorithm or the preprocessing pipeline.
 | SentencePiece BPE (`.model`, `.spm`) | `SentencePieceTokenizer.fromBytes` or `fromModelFile` | Native BPE merges, user-defined symbols and byte fallback. [Check whitespace handling when upgrading](#native-bpe-whitespace-and-user-defined-symbols). |
 | Hugging Face Unigram (`tokenizer.json`) | `HuggingFaceTokenizerLoader` or `TokenizerJsonLoader` | `model.vocab` contains `[token, score]` pairs. `model.byte_fallback` controls encoding independently of the decoder. |
 | Hugging Face BPE (`tokenizer.json`) | `HuggingFaceTokenizerLoader` or `TokenizerJsonLoader` | Requires a token-to-ID object. Array vocabularies are unsupported. Merge entries accept strings or pairs. |
-| Package JSON snapshot (`toJson()`) | `TokenizerJsonLoader` | Preserves the matching rules recorded at export. Older snapshots retain legacy behavior. |
+| Package JSON snapshot (`toJson()`) | `TokenizerJsonLoader` | Restores the settings recorded at export. [Check snapshot versions and rollback behavior](#json-snapshot-compatibility). |
 
 Both Hugging Face loaders support a [subset of pipeline components](#huggingface-tokenizerjson-loading).
 For example, the standalone `NFC` normalizer is unsupported. A supported
@@ -55,6 +55,26 @@ Requires Dart SDK `>=3.10.7 <4.0.0`. CI tests Dart 3.10 through
 dependencies:
   dart_sentencepiece_tokenizer: ^1.5.0
 ```
+
+## Upgrading from 1.4.x to 1.5.0
+
+Keep your current loader and options for the first comparison. HF JSON
+defaults to `HfCompatibilityMode.dartDefault` and `OffsetPolicy.original`.
+Switching to HF mode is optional and can change token IDs and input lengths.
+
+- **From 1.4.4** — Default IDs and masks matched across 12 pinned models.
+  Recompute saved source offsets. Normalization can change the span of a
+  token even when its ID stays the same.
+- **From 1.4.0–1.4.3** — Compare IDs, lengths and decoded text on your own
+  inputs before reusing cached token counts or an embedding index. Include
+  any snapshots your app loads.
+- **If you save snapshots** — 1.5.0 restores padding and truncation settings
+  from new snapshots. Keep the old files for rollback.
+
+See the [migration guide](doc/migration-1.5.0.md) for version-specific
+examples and rollout checks. From a repository checkout, run
+[`dart run example/migrate_1_5.dart`](example/migrate_1_5.dart) to compare
+both modes and restore a snapshot without downloading a model.
 
 ## Quick Start
 
@@ -143,7 +163,7 @@ print(encoding.typeIds);     // [0,0,0,0,0,0, 1,1,1,1,1,1,1]
 print(encoding.sequenceIds); // [null,0,0,0,0,null, 1,1,1,1,1,1,null]
 
 // With truncation
-final encoding = tokenizer.encodePair(
+final truncatedPair = tokenizer.encodePair(
   longQuestion,
   longAnswer,
   maxLength: 512,
@@ -158,11 +178,11 @@ final encoding = tokenizer.encodePair(
 final encodings = tokenizer.encodeBatch(['Hello', 'World', 'Test']);
 
 // Batches of 8+ use isolates when there are no added-token rules.
-final encodings = await tokenizer.encodeBatchParallel(texts);
+final parallel = await tokenizer.encodeBatchParallel(texts);
 
 // Pair batch
 final pairs = [('Q1', 'A1'), ('Q2', 'A2')];
-final encodings = tokenizer.encodePairBatch(pairs, maxLength: 256);
+final pairEncodings = tokenizer.encodePairBatch(pairs, maxLength: 256);
 ```
 
 ### Padding
@@ -183,7 +203,7 @@ final padded = encoding.withPadding(
 );
 
 // Pad to multiple of N
-final padded = encoding.withPaddingToMultipleOf(
+final rounded = encoding.withPaddingToMultipleOf(
   multiple: 8,
   padTokenId: tokenizer.vocab.padId,
 );
@@ -222,6 +242,8 @@ final (truncA, truncB) = Encoding.truncatePair(
 Offsets are half-open ranges `[start, end)` in Unicode code points (Dart
 `runes`). For example, if `😀` in `a😀b` falls back to four UTF-8 byte tokens,
 all four have the span `(1, 2)` and `b` starts at position 2.
+For text that contracts during normalization, see the
+[Hangul example and rune slicing helper](doc/migration-1.5.0.md#source-offsets).
 
 ```dart
 final encoding = tokenizer.encode('Hello world');
@@ -301,48 +323,43 @@ print(tokenizer.isAddedToken('[CUSTOM1]')); // true
 
 ### JSON Serialization
 
+Save a package snapshot under a separate filename. Keep the original
+Hugging Face `tokenizer.json` to reload the model with different options.
+
 ```dart
-// Save to HuggingFace tokenizer.json format
-await tokenizer.saveToJson('tokenizer.json');
-tokenizer.saveToJsonSync('tokenizer.json');
+// File round trip
+await tokenizer.saveToJson('tokenizer.snapshot.json');
+final loaded = await TokenizerJsonLoader.fromJsonFile('tokenizer.snapshot.json');
 
-// Or get JSON string
-final jsonString = tokenizer.toJson();
-
-// Load from JSON
-final loaded = await TokenizerJsonLoader.fromJsonFile('tokenizer.json');
-final loadedSync = TokenizerJsonLoader.fromJsonFileSync('tokenizer.json');
-final fromString = TokenizerJsonLoader.fromJsonString(jsonString);
+// In-memory round trip
+final snapshot = tokenizer.toJson();
+final restored = TokenizerJsonLoader.fromJsonString(snapshot);
 ```
+
+Both routes preserve the selected mode and offset policy. Check
+[snapshot compatibility](#json-snapshot-compatibility) before sharing
+files across package versions.
 
 ### HuggingFace tokenizer.json Loading
 
 Load SentencePiece-based tokenizers directly from HuggingFace `tokenizer.json` format, including multilingual models such as XLM-R and MiniLM that distribute their normalizer, pre-tokenizer, and post-processor configuration in JSON.
 
 ```dart
-// Auto-detection via TokenizerJsonLoader (recommended)
+// Auto-detect the format. HF source files use the default settings.
 final tokenizer = await TokenizerJsonLoader.fromJsonFile('tokenizer.json');
 
-// Or use HuggingFaceTokenizerLoader directly
-final tokenizer = await HuggingFaceTokenizerLoader.fromJsonFile(
+// Opt in to HF encoding while retaining original source positions.
+final hf = await HuggingFaceTokenizerLoader.fromJsonFile(
   'tokenizer.json',
+  compatibilityMode: HfCompatibilityMode.huggingFace,
+  offsetPolicy: OffsetPolicy.original,
 );
-
-// From JSON string
-final tokenizer = HuggingFaceTokenizerLoader.fromJsonString(jsonString);
-
-// With custom config override
-final tokenizer = HuggingFaceTokenizerLoader.fromJsonString(
-  jsonString,
-  config: SentencePieceConfig.gemma,
-);
-
-// Check format before loading
-final data = jsonDecode(jsonString) as Map<String, dynamic>;
-if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
-  final tokenizer = HuggingFaceTokenizerLoader.fromMap(data);
-}
 ```
+
+Use `HuggingFaceTokenizerLoader` to select the two policies when loading
+the original HF JSON from a file, string or map. For Flutter, see
+[loading an HF asset](doc/flutter-integration.md#hugging-face-json-assets).
+An explicit `config` overrides the model's special-token template.
 
 **Supported features:**
 - Unigram and BPE model types
@@ -380,9 +397,9 @@ before caching token IDs. Choose the offset policy for the consumer of those
 IDs. Snapshots and parallel workers preserve both settings. Native models
 keep their own normalization and alignment.
 
-| `compatibilityMode` | `offsetPolicy` | Use case | Earlier `HfPrecompiledMode` |
+| `compatibilityMode` | `offsetPolicy` | Use case | Pre-release `HfPrecompiledMode` |
 |---|---|---|---|
-| `dartDefault` | `original` | Default. Keep develop encoding rules and track source positions | `compatible` |
+| `dartDefault` | `original` | Default. Use the 1.4.4 encoding rules with updated source spans | `compatible` |
 | `huggingFace` | `original` | HF encoding with source positions for highlighting | `grapheme` |
 | `huggingFace` | `huggingFace` | Compare encodings and offsets with Python tokenizers 0.23.3 | `tokenizers0233` |
 | `dartDefault` | `huggingFace` | Replay HF offset accounting on `dartDefault` matches while keeping existing IDs | No equivalent |
@@ -456,11 +473,11 @@ new option throws `ArgumentError`. Read `normalizer.compatibilityMode` and
 `normalizer.offsetPolicy` directly. The old `normalizer.precompiledMode`
 getter throws `UnsupportedError` for the new dartDefault/HF combination.
 Use `HfCompatibilityMode.dartDefault` in place of the pre-release Dart
-name `legacy`. The snapshot reader accepts both the serialized `legacy`
-value and the old `hf_precompiled_mode` field. New snapshots write
+name `legacy`. The snapshot reader accepts the serialized `legacy`
+value and older default-mode policies. Re-export pre-release HF-mode
+snapshots from the original model. New snapshots write
 `hf_compatibility_mode` and `offset_policy` and omit default values.
-Unknown values and mixed schemas throw `FormatException`. Older readers may
-ignore the new fields. Keep the old snapshots for rollback. For snapshots
+Unknown values and mixed schemas throw `FormatException`. For snapshots
 missing templates, ordered operations or the Metaspace `prefix_first_only`
 flag, reload the original HF file to recover the corresponding settings.
 Reload the source file to apply newer translations of HF regex patterns.
@@ -640,6 +657,9 @@ final attentionMask = Int64List.fromList(encoding.attentionMask);
 ```
 
 ## Configuration
+
+These presets control BOS and EOS placement for native models. To select
+HF encoding or offset behavior, use the [HF loader options](#choosing-hf-encoding-and-offset-behavior).
 
 ```dart
 // Gemma: adds BOS and EOS tokens
@@ -829,16 +849,17 @@ HF mode writes schema 1.2 with `vocab.piece_scores` and, for BPE, a required
 ranked merge table. Older readers reject these files. Regenerate snapshots
 from unreleased HF builds using the original tokenizer JSON.
 
-Default mode still writes schema 1.1. Schema 1.1 saves padding and truncation settings, including dynamic batch
-padding, direction, token metadata and strategy. The reader accepts 1.0
-snapshots, which did not store those settings. Reapply runtime settings
-when loading an old snapshot. Unknown schema versions fail with a
-`FormatException`. Keep original snapshots for rollback to an older reader.
+Native models and `dartDefault` write schema 1.1. Both 1.1 and 1.2 save
+padding and truncation settings, including direction and strategy.
+Schema 1.0 files still load, but require you to reapply those settings.
+The 1.4.4 reader can open 1.1 files and silently ignore the saved settings.
+See the [rollback example](doc/migration-1.5.0.md#snapshots-and-rollback).
+Unknown schema versions fail with a `FormatException` in 1.5.0.
 
 New JSON snapshots preserve native BPE behavior with `native_bpe`,
 native Unigram matching with `native_unigram`,
 and explicit Hugging Face matching rules with `added_tokens`. Snapshots
-without these fields retain legacy behavior. Reload the original model to
+without these fields can produce different results. Reload the original model to
 recover missing provenance or matching rules.
 
 New JSON snapshots record runtime additions in `vocab.added_ids`. Older
