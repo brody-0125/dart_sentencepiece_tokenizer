@@ -437,6 +437,24 @@ the loader inserts no special tokens. A missing normalizer means identity.
 The HF pipeline also preserves Unigram unknown text and numbers added tokens
 alongside pre-tokenizer segments.
 
+In HF BPE mode, byte encoding requires `model.byte_fallback: true` and
+an exact uppercase model label such as `<0xC3>` for each byte of a rune.
+Registering a model label as special keeps it available for encoding.
+Decoding follows the JSON decoder independently of this flag.
+
+| HF BPE decoder | Decoding the IDs for `<0xC3>` and `<0xA9>` |
+| --- | --- |
+| Missing or null | `<0xC3> <0xA9>` |
+| `Fuse` | `<0xC3><0xA9>` |
+| `ByteFallback` | `é` |
+
+HF BPE also supports `Metaspace`, literal string `Replace`, `Strip` and
+ordered `Sequence` combinations. Unsupported decoders throw `FormatException`
+when loaded in HF BPE mode. With `skipSpecialTokens: true`, the decoder
+filters registered special spellings after resolving normalized added tokens.
+An invalid UTF-8 run produces one U+FFFD per byte. Streaming holds a trailing
+byte run until the next non-byte token or the end of the stream.
+
 For ordered HF normalizers, the HF pipeline matches raw added tokens first,
 normalizes each remaining segment once and matches normalized added tokens
 inside the result. An added-only spelling cannot bypass a failed match via
@@ -507,13 +525,20 @@ python scripts/hf_encoding_parity.py tokenizer.json --compatibility-mode hugging
 python scripts/hf_encoding_parity.py tokenizer.json --boundaries
 python scripts/hf_settings_parity.py
 python scripts/hf_default_compatibility.py tokenizer.json
+python scripts/hf_bpe_decoding.py tokenizer.json
 python scripts/hf_edge_parity.py tokenizer.json
 ```
 
 The boundary run adds disjoint Unicode inputs. The settings run compares
 single and pair encodings, expected errors and snapshot round trips. The
 default regression check hashes ordered inputs and all output fields except
-offsets against published 1.4.4 across 12 models. The edge check uses the
+offsets against published 1.4.4 across 12 models. The BPE decoding check
+uses the same IDs with both values of `skipSpecialTokens` on Gemma, Gemma 4,
+Llama, SigLIP2 and NLLB. It compares HF mode and restored snapshots with
+Python and default mode with 1.4.4. Both checks require the extra
+[Gemma 4 fixture](https://huggingface.co/google/gemma-4-E4B-it/resolve/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c/tokenizer.json)
+saved as `.dart_tool/fixtures/91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc`.
+The edge check uses the
 develop `46f81c3` ID digest for 1,550 small BPE examples. It also compares the
 nine HF fields against Python, checks single-item HF batches and verifies
 snapshot round trips. These checks cover the pinned fixtures and inputs only.
