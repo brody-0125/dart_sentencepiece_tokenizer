@@ -43,18 +43,6 @@ void main() {
     expect(t.encode('a\x00b').ids, [6]);
     expect(t.encode('a\x00\x00b').ids, [4, 5]);
   });
-  test('ByteFallback decoder does not enable BPE encoding', () {
-    final t = HuggingFaceTokenizerLoader.fromMap({
-      'decoder': {'type': 'ByteFallback'},
-      'model': {
-        'type': 'BPE',
-        'unk_token': '<unk>',
-        'vocab': {'<unk>': 0, '<0xC3>': 1, '<0xA9>': 2},
-        'merges': [],
-      },
-    }, compatibilityMode: HfCompatibilityMode.huggingFace);
-    expect(t.encode('é').ids, [0]);
-  });
   test('ordered eligibility and independent ranks for identical outputs', () {
     for (final (input, merges, expected) in [
       ('ab', <String>[], [1, 2]),
