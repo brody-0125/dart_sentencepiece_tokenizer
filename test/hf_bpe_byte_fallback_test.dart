@@ -41,6 +41,63 @@ Map<String, dynamic> _spec(bool? flag, bool decoder) => {
 };
 
 void main() {
+  // Python tokenizers 0.23.3 and published 1.4.4, respectively.
+  for (final (name, labels, special, expected, legacy) in [
+    ('lowercase only', {'<0xc3>': 2, '<0xa9>': 3}, false, [0], [2, 3]),
+    (
+      'case collision',
+      {'<0xC3>': 2, '<0xA9>': 3, '<0xa9>': 4},
+      false,
+      [2, 3],
+      [2, 4],
+    ),
+    ('registered special', <String, int>{}, true, [197, 171], [0, 171]),
+  ]) {
+    test('exact byte labels with $name', () async {
+      final spec = _spec(true, true);
+      if (special) {
+        spec['added_tokens'] = [
+          {
+            'id': 197,
+            'content': '<0xC3>',
+            'special': true,
+            'normalized': false,
+          },
+        ];
+      } else {
+        spec['model']['vocab'] = {'<unk>': 0, 'a': 1, ...labels};
+      }
+      for (final (t, ids) in [
+        (
+          HuggingFaceTokenizerLoader.fromMap(
+            spec,
+            compatibilityMode: HfCompatibilityMode.huggingFace,
+          ),
+          expected,
+        ),
+        (HuggingFaceTokenizerLoader.fromMap(spec), legacy),
+      ]) {
+        final restored = TokenizerJsonLoader.fromJsonString(t.toJson());
+        for (final tokenizer in [t, restored]) {
+          expect(tokenizer.encode('é', addSpecialTokens: false).ids, ids);
+          expect(
+            BpeAlgorithmOptimized(
+              vocab: tokenizer.vocab,
+              byteFallback: true,
+            ).tokenize('é'),
+            ids,
+          );
+        }
+        final batch = await restored.encodeBatchParallel(
+          List.filled(8, 'é'),
+          numWorkers: 2,
+          addSpecialTokens: false,
+        );
+        expect(batch.map((e) => e.ids), everyElement(equals(ids)));
+      }
+    });
+  }
+
   for (final flag in [null, false, true]) {
     for (final decoder in [false, true]) {
       group('byte_fallback=${flag ?? 'omitted'}, decoder=$decoder', () {
