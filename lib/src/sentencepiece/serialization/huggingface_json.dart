@@ -198,7 +198,7 @@ class HuggingFaceTokenizerLoader {
       case 'Unigram':
         model = _parseUnigramModel(modelData, meta);
       case 'BPE':
-        model = _parseBpeModel(modelData, meta);
+        model = _parseBpeModel(modelData, meta, data['decoder']);
       default:
         throw UnsupportedError(
           'Unsupported HuggingFace model type: $modelType. '
@@ -303,6 +303,7 @@ class HuggingFaceTokenizerLoader {
   static SentencePieceModel _parseBpeModel(
     Map<String, dynamic> modelData,
     _HfMetadata meta,
+    Object? decoder,
   ) {
     final rawVocab = modelData['vocab'] as Map<String, dynamic>?;
     if (rawVocab == null) {
@@ -310,7 +311,7 @@ class HuggingFaceTokenizerLoader {
     }
 
     final rules = meta.compatibilityMode == HfCompatibilityMode.huggingFace
-        ? HfBpeRules.parse(modelData, rawVocab)
+        ? HfBpeRules.parse(modelData, rawVocab, decoder)
         : null;
     final rawMerges = rules == null
         ? modelData['merges'] as List? ?? []
