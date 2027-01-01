@@ -76,6 +76,47 @@ jobs:
       - name: Check native BPE and JSON snapshots against generated models
         run: python scripts/bpe_unknown_parity.py >> "$GITHUB_STEP_SUMMARY"
 
+  hf-parity:
+    name: HF encoding and snapshot parity (tokenizers 0.23.3)
+    if: github.event_name != 'workflow_dispatch' || inputs.model == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NLLB_TOKENIZER_JSON: .dart_tool/fixtures/nllb-78.json
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: "3.14.5"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: dart pub get
+      - run: python -m pip install tokenizers==0.23.3
+      - run: python scripts/hf_settings_parity.py
+      - uses: actions/cache@v5
+        with:
+          path: .dart_tool/fixtures
+          key: hf-78-e316b82d-${{ hashFiles('test/fixtures/manifest.json') }}
+      - name: Fetch pinned HF fixtures
+        run: |
+          set -euo pipefail
+          for model in $(jq -r 'to_entries[] | select(any(.value.files[]; .env | endswith("TOKENIZER_JSON"))) | .key' test/fixtures/manifest.json); do
+            dart run tool/fixtures.dart fetch "$model"
+          done
+          if ! echo "e316b82de11d0f951f370943b3c438311629547285129b0b81dadabd01bca665  $NLLB_TOKENIZER_JSON" | sha256sum --check --status; then
+            curl --fail --location --retry 3 --output "$NLLB_TOKENIZER_JSON" \
+              https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json
+          fi
+      - name: Check default goldens and strict HF parity
+        run: |
+          python scripts/hf_default_compatibility.py "$NLLB_TOKENIZER_JSON"
+          python scripts/hf_edge_parity.py "$NLLB_TOKENIZER_JSON"
+          python scripts/hf_normalizer_parity.py "$NLLB_TOKENIZER_JSON"
+          python scripts/hf_normalizer_parity.py "$NLLB_TOKENIZER_JSON" --compatibility-mode huggingFace --offset-policy huggingFace --extended
+          python scripts/hf_encoding_parity.py "$NLLB_TOKENIZER_JSON"
+          python scripts/hf_encoding_parity.py "$NLLB_TOKENIZER_JSON" --boundaries
+
   fixture-plan:
     runs-on: ubuntu-latest
     outputs:

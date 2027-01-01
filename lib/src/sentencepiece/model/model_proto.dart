@@ -131,6 +131,37 @@ class TrainerSpec {
   String toString() => 'TrainerSpec(type: $modelType, vocab: $vocabSize)';
 }
 
+/// Controls HF text processing, added tokens and special-token templates.
+enum HfCompatibilityMode {
+  /// Retain the previous Dart pipeline and its token IDs.
+  dartDefault,
+
+  /// Honor the HF ordered pipeline and model template.
+  huggingFace,
+}
+
+/// How Precompiled edits project onto original, half-open rune offsets.
+/// Changing this setting never changes the text or token IDs.
+enum OffsetPolicy {
+  /// Follow the actual source position of surviving runes.
+  original,
+
+  /// Replay HF edit accounting, including its leading-deletion behavior.
+  huggingFace,
+}
+
+/// Compatibility presets for older callers and snapshots.
+/// New callers should choose [HfCompatibilityMode] and [OffsetPolicy] directly.
+enum HfPrecompiledMode {
+  compatible(HfCompatibilityMode.dartDefault, OffsetPolicy.original),
+  grapheme(HfCompatibilityMode.huggingFace, OffsetPolicy.original),
+  tokenizers0233(HfCompatibilityMode.huggingFace, OffsetPolicy.huggingFace);
+
+  const HfPrecompiledMode(this.compatibilityMode, this.offsetPolicy);
+  final HfCompatibilityMode compatibilityMode;
+  final OffsetPolicy offsetPolicy;
+}
+
 /// Normalization specification from the model.
 class NormalizerSpec {
   final String name;
@@ -139,6 +170,8 @@ class NormalizerSpec {
   final bool removeExtraWhitespaces;
   final bool escapeWhitespaces;
   final List<NormalizerOperation> operations;
+  final HfCompatibilityMode compatibilityMode;
+  final OffsetPolicy offsetPolicy;
 
   const NormalizerSpec({
     this.name = '',
@@ -147,6 +180,8 @@ class NormalizerSpec {
     this.removeExtraWhitespaces = true,
     this.escapeWhitespaces = true,
     this.operations = const [],
+    this.compatibilityMode = HfCompatibilityMode.dartDefault,
+    this.offsetPolicy = OffsetPolicy.original,
   });
 
   @override
@@ -155,9 +190,8 @@ class NormalizerSpec {
 
 /// A serialized Hugging Face normalizer operation.
 ///
-/// The operation list is populated only when the JSON pipeline contains a
-/// precompiled normalizer. Native SentencePiece models continue to use the
-/// flags above, preserving their existing behavior.
+/// Native SentencePiece models and flag-only snapshots continue to use
+/// their original normalization flags.
 class NormalizerOperation {
   final String type;
   final Uint8List? precompiledCharsmap;
@@ -177,6 +211,9 @@ class PreTokenizerSpec {
   final bool whitespaceSplit;
   final bool useMetaspace;
   final bool addPrefixSpace;
+
+  /// In HF mode, 'first' restricts the prefix to source offset zero.
+  final bool prefixFirstOnly;
   final String replacement;
   final bool split;
 
@@ -184,6 +221,7 @@ class PreTokenizerSpec {
     this.whitespaceSplit = false,
     this.useMetaspace = true,
     this.addPrefixSpace = true,
+    this.prefixFirstOnly = false,
     this.replacement = '\u2581',
     this.split = true,
   });

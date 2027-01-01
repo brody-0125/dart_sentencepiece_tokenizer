@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../trie.dart';
 import '../literal_utf8.dart';
+import 'grapheme.dart';
 
 /// Decoder for SentencePiece's precompiled character normalization map.
 ///
@@ -68,12 +69,20 @@ class PrecompiledCharsmap {
   /// Uses leftmost-longest matching via the DARTS trie.
   /// Characters not matched by the trie pass through unchanged.
   /// Invalid UTF-8 bytes are replaced with U+FFFD.
-  String normalize(String input, {List<(int, int)?>? alignment}) {
+  /// When supplied, [hfSource] maps input runes to the original text.
+  /// Native SentencePiece uses different boundaries for expansions.
+  String normalize(
+    String input, {
+    List<(int, int)?>? alignment,
+    List<(int, int)?>? hfSource,
+    bool foldCrLf = false,
+    bool referenceOffsets = false,
+  }) {
     if (input.isEmpty || _array.isEmpty) {
       if (alignment != null) {
         final length = input.runes.length;
         for (var i = 0; i < length; i++) {
-          alignment.add((i, i + 1));
+          alignment.add(hfSource == null ? (i, i + 1) : hfSource[i]);
         }
       }
       return input;
@@ -85,8 +94,10 @@ class PrecompiledCharsmap {
     var source = 0;
     var pos = 0;
     var utf16 = 0;
+    final edits = referenceOffsets && hfSource != null ? _HfEdits() : null;
+    var mappedCrEnd = -1;
     while (pos < inputBytes.length) {
-      final match = _longestPrefixMatch(
+      final match = _prefixMatch(
         inputBytes,
         pos,
         _userDefinedPrefix?.call(input, utf16),
@@ -106,16 +117,44 @@ class PrecompiledCharsmap {
         }
         if (alignment != null) {
           final count = _runeCount(replacement);
-          // Keep deletions as source gaps until leading whitespace has
-          // been identified. Expansion boundaries stay at the source start.
-          for (var i = 0; i < count; i++) {
-            alignment.add((start, i == count - 1 ? source : start));
+          // UAX #29 GB3 joins CR and LF. When a later space fold consumes
+          // both outputs, let the last space inherit CR's source position.
+          var anchor = start;
+          if (foldCrLf &&
+              matchLength == 1 &&
+              replacement.length == 1 &&
+              replacement.first == 0x20) {
+            if (inputBytes[pos] == 0x0d) mappedCrEnd = pos + 1;
+            if (inputBytes[pos] == 0x0a && pos == mappedCrEnd) anchor--;
+          }
+          if (edits != null) {
+            edits.record(source - start, count, sharePrevious: anchor != start);
+          } else {
+            // Keep deletions as source gaps until leading whitespace has
+            // been identified. Expansion boundaries stay at the source start.
+            for (var i = 0; i < count; i++) {
+              if (hfSource == null) {
+                alignment.add((start, i == count - 1 ? source : start));
+              } else {
+                // HF maps positionally, then repeats the last consumed rune.
+                // A contraction drops trailing inputs, including combining marks.
+                alignment.add(
+                  hfSource[anchor + i < source ? anchor + i : source - 1],
+                );
+              }
+            }
           }
         }
         pos += matchLength;
       } else {
         if (alignment != null) {
-          alignment.add((source, source + 1));
+          if (edits != null) {
+            edits.record(1, 1);
+          } else {
+            alignment.add(
+              hfSource == null ? (source, source + 1) : hfSource[source],
+            );
+          }
           source++;
         }
         // Unmatched characters pass through for lossless preservation
@@ -134,17 +173,98 @@ class PrecompiledCharsmap {
       }
     }
 
+    edits?.project(hfSource!, alignment!);
     return decodeLiteralUtf8(output.takeBytes());
   }
 
-  /// Find the longest prefix match starting at [start] in [input].
+  /// Can any nonempty prefix of this window normalize to a string
+  /// starting with [ascii]? A miss excludes every shorter trie match.
+  /// For a hit covering only the first rune, all prefixes use the same
+  /// mapping. Deletions and longer hits require the full candidate search.
+  bool mayStartWithAscii(String window, int ascii) {
+    final bytes = utf8.encode(window);
+    if (bytes.first == ascii) return true;
+    if (_array.isEmpty) return false;
+    final hit = _prefixMatch(bytes, 0, null);
+    if (hit == null) return false;
+    return hit.$1 != _utf8CharLength(bytes.first) ||
+        hit.$2.isEmpty ||
+        hit.$2.first == ascii;
+  }
+
+  /// HF probes the first trie leaf in a grapheme shorter than six UTF-8
+  /// bytes. If that fails, or for longer clusters, it probes individual
+  /// runes. A short-cluster hit consumes the whole cluster, even if the
+  /// trie matched only a prefix (e.g. CR in CRLF).
+  String normalizeGraphemes(
+    String input, {
+    required List<(int, int)?>? alignment,
+    required List<(int, int)?>? source,
+    required bool referenceOffsets,
+  }) {
+    if (_array.isEmpty || input.isEmpty) {
+      if (source != null) alignment!.addAll(source);
+      return input;
+    }
+    final bytes = utf8.encode(input);
+    final output = BytesBuilder(copy: false);
+    final edits = referenceOffsets && source != null ? _HfEdits() : null;
+    var pos = 0;
+    var index = 0;
+    void emit(int end, int consumed, Uint8List? mapped) {
+      if (mapped == null) {
+        for (var i = pos; i < end; i++) {
+          output.addByte(bytes[i]);
+        }
+      } else {
+        output.add(mapped);
+      }
+      if (source != null) {
+        final count = mapped == null ? 1 : _runeCount(mapped);
+        if (edits == null) {
+          for (var i = 0; i < count; i++) {
+            alignment!.add(source[index + (i < consumed ? i : consumed - 1)]);
+          }
+        } else {
+          edits.record(consumed, count);
+        }
+      }
+      pos = end;
+      index += consumed;
+    }
+
+    for (final stop in graphemeEnds(input)) {
+      var end = pos;
+      for (var i = index; i < stop; i++) {
+        end += _utf8CharLength(bytes[end]);
+      }
+      if (stop - index > 1 && end - pos < 6) {
+        final hit = _prefixMatch(bytes, pos, null, firstBefore: end);
+        if (hit != null) {
+          emit(end, stop - index, hit.$2);
+          continue;
+        }
+      }
+      while (pos < end) {
+        final next = pos + _utf8CharLength(bytes[pos]);
+        final hit = _prefixMatch(bytes, pos, null, firstBefore: next);
+        emit(next, 1, hit?.$2);
+      }
+    }
+    edits?.project(source!, alignment!);
+    return decodeLiteralUtf8(output.takeBytes());
+  }
+
+  /// Longest prefix for SentencePiece. HF can request the first leaf
+  /// within a bounded rune or grapheme using [firstBefore].
   ///
   /// Returns the consumed byte length and the replacement bytes.
-  (int, Uint8List)? _longestPrefixMatch(
+  (int, Uint8List)? _prefixMatch(
     Uint8List input,
     int start,
-    TrieMatch? symbol,
-  ) {
+    TrieMatch? symbol, {
+    int? firstBefore,
+  }) {
     // Protect a symbol only at the current cursor. A charsmap rule starting
     // earlier can already have consumed part of it (e.g. a combining mark).
     if (symbol != null) {
@@ -159,8 +279,10 @@ class PrecompiledCharsmap {
     var longestLength = 0;
     var longestValue = 0;
 
-    for (var i = start; i < input.length; i++) {
+    final limit = firstBefore ?? input.length;
+    for (var i = start; i < limit; i++) {
       final c = input[i];
+      if (firstBefore != null && c == 0) break;
 
       nodePos ^= c;
       if (nodePos >= arrayLen) break;
@@ -174,6 +296,7 @@ class PrecompiledCharsmap {
         if (nodePos >= arrayLen) break;
         longestValue = _value(_array[nodePos]);
         longestLength = i - start + 1;
+        if (firstBefore != null) break;
       }
     }
 
@@ -251,5 +374,39 @@ class PrecompiledCharsmap {
     if ((byte & 0xF0) == 0xE0) return 3;
     if ((byte & 0xF8) == 0xF0) return 4;
     return 0;
+  }
+}
+
+// HF records removals on the preceding output. Leading removals have no
+// preceding output and leave the initial cursor unchanged. This projection
+// is independent of which trie matches produced the edits.
+class _HfEdits {
+  final _changes = <int>[];
+  List<int>? _shared;
+
+  void record(int consumed, int emitted, {bool sharePrevious = false}) {
+    if (sharePrevious) (_shared ??= []).add(_changes.length);
+    for (var i = 0; i < emitted; i++) {
+      _changes.add(i < consumed ? 0 : 1);
+    }
+    if (emitted < consumed && _changes.isNotEmpty) {
+      _changes.last += emitted - consumed;
+    }
+  }
+
+  void project(List<(int, int)?> source, List<(int, int)?> alignment) {
+    var cursor = 0;
+    for (final edit in _changes) {
+      if (edit > 0) {
+        alignment.add(cursor == 0 ? (0, 0) : source[cursor - 1]);
+      } else {
+        alignment.add(source[cursor]);
+        cursor += 1 - edit;
+      }
+    }
+    // In the legacy pipeline a following space fold consumes both outputs.
+    for (final i in _shared ?? const <int>[]) {
+      alignment[i] = alignment[i - 1];
+    }
   }
 }

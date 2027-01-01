@@ -31,6 +31,10 @@ class SpVocabulary {
   /// Tracks IDs of tokens added after initial vocab creation.
   final Set<int> _addedTokenIds = {};
 
+  // Added-only rules in ordered HF mode are still available for lookup and
+  // decoding. A failed rule must not reappear as a BPE or Unigram symbol.
+  final Set<int> _ruleOnlyIds = {};
+
   /// Tracks IDs of special tokens added dynamically.
   final Set<int> _addedSpecialTokenIds = {};
 
@@ -172,10 +176,15 @@ class SpVocabulary {
     }
   }
 
+  int? modelPieceId(String text) {
+    final id = _pieceToId[text];
+    return _ruleOnlyIds.isNotEmpty && _ruleOnlyIds.contains(id) ? null : id;
+  }
+
   /// A native UNKNOWN label names a fallback ID, not a literal BPE symbol.
   /// Excluding it from merges keeps each unknown at one rune until fusion.
   int? bpeSymbolId(String text) {
-    final id = _pieceToId[text];
+    final id = modelPieceId(text);
     return nativeBpe && id == unkId ? null : id;
   }
 
@@ -261,7 +270,7 @@ class SpVocabulary {
       }
 
       final char = String.fromCharCode(runes.current);
-      if (_pieceToId.containsKey(char)) {
+      if (modelPieceId(char) != null) {
         flushUnknown();
         continue;
       }
@@ -361,11 +370,19 @@ class SpVocabulary {
   }
 
   TrieMatch? findLongestPrefix(String text, [int startIndex = 0]) {
-    return _trie.findLongestPrefix(text, startIndex);
+    final match = _trie.findLongestPrefix(text, startIndex);
+    if (match != null && _ruleOnlyIds.contains(match.tokenId)) {
+      return findAllPrefixes(text, startIndex).lastOrNull;
+    }
+    return match;
   }
 
   List<TrieMatch> findAllPrefixes(String text, [int startIndex = 0]) {
-    return _trie.findAllPrefixes(text, startIndex);
+    final matches = _trie.findAllPrefixes(text, startIndex);
+    if (_ruleOnlyIds.isNotEmpty) {
+      matches.removeWhere((m) => _ruleOnlyIds.contains(m.tokenId));
+    }
+    return matches;
   }
 
   List<String> get pieces => List.unmodifiable(_idToPiece);
@@ -446,6 +463,7 @@ class SpVocabulary {
     int id, {
     bool special = false,
     double score = 0.0,
+    bool ruleOnly = false,
   }) {
     if (id < 0) throw ArgumentError.value(id, 'id');
     final existingId = _pieceToId[token];
@@ -480,6 +498,7 @@ class SpVocabulary {
         : PieceType.userDefined.value;
     _trie.insert(token, id);
     _addedTokenIds.add(id);
+    if (ruleOnly) _ruleOnlyIds.add(id);
     if (special) _addedSpecialTokenIds.add(id);
   }
 

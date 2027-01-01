@@ -348,7 +348,7 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - Unigram and BPE model types
 - BPE `merges` entries in both legacy string and `[left, right]` pair formats
 - Special token detection (unk, bos, eos, pad)
-- Direct and nested `Precompiled` normalizers with ordered `Replace` operations
+- Ordered `Precompiled`, `Replace` and `Prepend` operations, including nested sequences
 - `WhitespaceSplit` and `Metaspace` pre-tokenizers, including current and legacy configuration fields
 - The Gemma-family no-op `Split` form when the normalizer has already converted literal spaces to `▁`
 - `TemplateProcessing` BOS/EOS post-processing with declared special-token IDs
@@ -357,6 +357,155 @@ if (TokenizerJsonLoader.isHuggingFaceFormat(data)) {
 - Independent Unigram byte fallback and decoder configuration
 - Added tokens beyond base vocabulary
 
+Ordered normalizers carry half-open original rune offsets through every edit.
+For example, deleting `^A` from `AA` leaves `(1, 2)`, while deleting `A$`
+leaves `(0, 1)`. Replace output inherits the final matched rune. A zero-width
+match inherits the preceding rune or `(0, 0)` at the start. Prepend uses the
+first surviving rune. Precompiled maps align positionally and repeat the
+last input span on expansion. Native SentencePiece keeps its own boundaries.
+
+When loading HF JSON, `dartDefault` keeps the 1.4.4 whitespace flags for
+pipelines without Precompiled. Standalone replacements and prepends run in
+order in `huggingFace` mode. For example, the default Llama prefix reuses a
+leading space. HF mode prepends a marker and replaces every space separately.
+In ordered replacements, the default uses Dart's UTF-16 regular expressions.
+A dot can match each half of an emoji, and both halves keep the same source
+rune span. A partial match can leave an unpaired surrogate in the output.
+HF mode treats the supplementary character as one rune.
+
+#### Choosing HF encoding and offset behavior
+
+The HF loader takes two independent settings. Choose the encoding behavior
+before caching token IDs. Choose the offset policy for the consumer of those
+IDs. Snapshots and parallel workers preserve both settings. Native models
+keep their own normalization and alignment.
+
+| `compatibilityMode` | `offsetPolicy` | Use case | Earlier `HfPrecompiledMode` |
+|---|---|---|---|
+| `dartDefault` | `original` | Default. Keep develop encoding rules and track source positions | `compatible` |
+| `huggingFace` | `original` | HF encoding with source positions for highlighting | `grapheme` |
+| `huggingFace` | `huggingFace` | Compare encodings and offsets with Python tokenizers 0.23.3 | `tokenizers0233` |
+| `dartDefault` | `huggingFace` | Replay HF offset accounting on `dartDefault` matches while keeping existing IDs | No equivalent |
+
+```dart
+final tokenizer = HuggingFaceTokenizerLoader.fromJsonFileSync(
+  'tokenizer.json',
+  compatibilityMode: HfCompatibilityMode.huggingFace,
+  offsetPolicy: OffsetPolicy.huggingFace,
+);
+```
+
+Omitting either option uses that option's default. For example, setting
+only `compatibilityMode: HfCompatibilityMode.huggingFace` keeps source
+offsets. Changing only `offsetPolicy` leaves text, IDs and metadata intact.
+The policy applies to Precompiled edits. When the map deletes a leading
+U+0001 from the three runes U+0001, A, B, the original span of A is
+`[1, 2)`. HF edit accounting returns `[0, 1)`, pointing at the deleted rune.
+With `dartDefault` matches, a CR and LF mapped separately to spaces share the CR
+anchor before a ` {2,}` or ` +` replacement with one space.
+
+`HfCompatibilityMode.huggingFace` can change IDs. It follows the
+[HF 0.23.3 Precompiled rule](https://github.com/huggingface/tokenizers/blob/v0.23.3/tokenizers/src/normalizers/precompiled.rs)
+with Unicode 17.0 grapheme boundaries. A cluster shorter than six UTF-8 bytes
+uses the first matching trie prefix, consuming the entire cluster. Otherwise,
+or if the lookup fails, each rune is mapped separately. This preserves
+decomposed Hangul jamo in the pinned NLLB example. The `dartDefault` pipeline uses
+longest-prefix matching. Standalone NFC and NFKC operations remain unsupported.
+
+The HF pipeline uses the model's `TemplateProcessing` instructions for
+single inputs and pairs, including repeated markers, multi-ID specials and
+type IDs. `addSpecialTokens: false` skips the special entries. An explicit
+`SentencePieceConfig` overrides the model template. With no post-processor,
+the loader inserts no special tokens. A missing normalizer means identity.
+The HF pipeline also preserves Unigram unknown text and numbers added tokens
+alongside pre-tokenizer segments.
+
+For ordered HF normalizers, the HF pipeline matches raw added tokens first,
+normalizes each remaining segment once and matches normalized added tokens
+inside the result. An added-only spelling cannot bypass a failed match via
+the model vocabulary. A spelling already in the base model remains usable.
+The default keeps the previous raw candidate search (up to 32 extra runes)
+and projects the selected matches onto their source spans. This preserves IDs
+but can differ from Python for anchored replacements and stripped whitespace.
+In HF mode, whitespace splitting, stripping and regex `\s` and `\S` follow
+the Unicode White_Space property. An unescaped regex dot outside character
+classes matches any rune except LF. Line anchors follow LF boundaries.
+The loader translates common Unicode word and digit classes and literal
+punctuation escapes. An empty match immediately following a nonempty match
+does not insert another replacement. This translation covers the tested
+patterns. Other regex dialect differences can remain, including complex
+character classes and word boundaries.
+
+In HF mode, Metaspace applies `always`, `first` or `never` to each segment
+after whitespace splitting. `first` requires a segment anchored at input
+offset zero, even after deletions or added tokens. The matcher checks
+`single_word` after selecting the longest literal. Rejection leaves that
+span for ordinary tokenization. With fixed padding, HF rounds the target
+to the requested multiple once. A longer encoding keeps its actual length.
+The Dart default still rounds a longer single encoding to a multiple.
+
+HF mode truncates before applying the template. Left truncation keeps
+the suffix. For longest-first pair truncation, the originally longer input
+gets any odd remaining token, with ties going to the second input. When
+only one sequence may be truncated and it is too short, encoding throws
+`ArgumentError`. A zero content budget gives empty sequences. Nonzero
+truncation stride remains unsupported.
+
+The loader still accepts `precompiledMode` alone. Combining it with either
+new option throws `ArgumentError`. Read `normalizer.compatibilityMode` and
+`normalizer.offsetPolicy` directly. The old `normalizer.precompiledMode`
+getter throws `UnsupportedError` for the new dartDefault/HF combination.
+Use `HfCompatibilityMode.dartDefault` in place of the pre-release Dart
+name `legacy`. The snapshot reader accepts both the serialized `legacy`
+value and the old `hf_precompiled_mode` field. New snapshots write
+`hf_compatibility_mode` and `offset_policy` and omit default values.
+Unknown values and mixed schemas throw `FormatException`. Older readers may
+ignore the new fields. Keep the old snapshots for rollback. For snapshots
+missing templates, ordered operations or the Metaspace `prefix_first_only`
+flag, reload the original HF file to recover the corresponding settings.
+Reload the source file to apply newer translations of HF regex patterns.
+
+Install `tokenizers==0.23.3` and run `dart pub get`. Use the
+[NLLB file pinned in #78](https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json)
+for the Python checks. The default normalizer check permits the recorded
+Hangul, flag-only and UTF-16 dot differences against exact default goldens. The extended
+comparison requires both HF settings.
+
+```bash
+python scripts/hf_normalizer_parity.py tokenizer.json
+python scripts/hf_normalizer_parity.py tokenizer.json --compatibility-mode huggingFace --offset-policy huggingFace --extended
+```
+
+For a strict comparison of full encodings, fetch the seven HF fixtures and
+supply the pinned NLLB file. The checker verifies file hashes and compares
+normalized text, IDs, offsets, tokens, type IDs, both masks, sequence IDs
+and word IDs. It fails on any difference, including intentional source
+offset differences after control deletions. With no policy flags this
+checker selects both HF settings. Both scripts also accept a single old
+`--mode` preset.
+
+```bash
+dart run tool/fixtures.dart fetch all
+python scripts/hf_encoding_parity.py tokenizer.json --compatibility-mode huggingFace --offset-policy huggingFace --report encodings.json
+python scripts/hf_encoding_parity.py tokenizer.json --boundaries
+python scripts/hf_settings_parity.py
+python scripts/hf_default_compatibility.py tokenizer.json
+python scripts/hf_edge_parity.py tokenizer.json
+```
+
+The boundary run adds disjoint Unicode inputs. The settings run compares
+single and pair encodings, expected errors and snapshot round trips. The
+default regression check hashes ordered inputs and all output fields except
+offsets against develop commit `46f81c3`. The edge check uses the same
+commit's ID digest for 1,550 small BPE examples. It also compares the
+nine HF fields against Python, checks single-item HF batches and verifies
+snapshot round trips. These checks cover the pinned fixtures and inputs only.
+
+Rebuild the generated Unicode table with `python scripts/generate_grapheme_table.py DIR`.
+Place the three pinned UCD files listed in the generator in that directory.
+Run `dart scripts/check_graphemes.dart DIR/GraphemeBreakTest.txt` on the
+[Unicode 17 test data](https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakTest.txt).
+
 For a Hugging Face BPE model, `model.vocab` must map tokens to integer IDs,
 for example `{"a": 0, "b": 1, "ab": 2}`. An array such as
 `[["a", -1.0], ["b", -2.0]]` is unsupported for BPE. The separate
@@ -364,6 +513,22 @@ for example `{"a": 0, "b": 1, "ab": 2}`. An array such as
 If a BPE export uses a vocabulary array, use the original SentencePiece
 protobuf or obtain a compatible export that preserves token IDs and merge
 order. Relabeling the model as Unigram changes the algorithm.
+
+**Upgrading BPE indexes from 1.4.4.** The default tracks develop
+(`46f81c3`), which already honors `model.fuse_unk` (#76). The published
+1.4.4 loader ignored that flag for HF BPE. With the pinned NLLB JSON,
+two unknown characters in `𐐀🫠` now produce one unknown ID. If your index
+requires the previous IDs, load your 1.4.4 package snapshot or explicitly
+disable fusion on a private copy of the BPE model before loading it.
+Recompute offsets after upgrading. Keep the original HF file for Python
+comparisons.
+
+```dart
+final copy = jsonDecode(hfJson) as Map<String, dynamic>;
+final model = copy['model'] as Map<String, dynamic>;
+if (model['type'] == 'BPE') model['fuse_unk'] = false;
+final tokenizer = HuggingFaceTokenizerLoader.fromMap(copy);
+```
 
 Hugging Face Unigram reads `model.byte_fallback` for encoding. If omitted,
 it defaults to `false`. Files that previously relied on a `ByteFallback`
@@ -660,6 +825,12 @@ Runtime additions and Hugging Face added tokens
 keep their existing matching rules.
 
 ### JSON snapshot compatibility
+
+Schema 1.1 saves padding and truncation settings, including dynamic batch
+padding, direction, token metadata and strategy. The reader accepts 1.0
+snapshots, which did not store those settings. Reapply runtime settings
+when loading an old snapshot. Unknown schema versions fail with a
+`FormatException`. Keep original snapshots for rollback to an older reader.
 
 New JSON snapshots preserve native BPE behavior with `native_bpe`,
 native Unigram matching with `native_unigram`,

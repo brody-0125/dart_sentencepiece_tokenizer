@@ -51,7 +51,7 @@ class BpeAlgorithm implements TokenizationAlgorithm {
     final result = <int>[];
     _BpeNode? node = head;
     while (node != null) {
-      result.add(vocab.pieceToId(node.symbol));
+      result.add(vocab.modelPieceId(node.symbol) ?? vocab.unkId);
       node = node.next;
     }
     return result;

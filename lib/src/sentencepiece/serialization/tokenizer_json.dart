@@ -2,12 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../hf_template.dart';
 import '../model/model_proto.dart';
 import '../sentencepiece_tokenizer.dart';
 import 'huggingface_json.dart';
 
 /// JSON schema version for tokenizer serialization.
-const String kTokenizerJsonVersion = '1.0';
+const String kTokenizerJsonVersion = '1.1';
 
 /// JSON serialization extension for SentencePieceTokenizer.
 extension SentencePieceTokenizerJson on SentencePieceTokenizer {
@@ -45,6 +46,22 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
     return {
       'version': kTokenizerJsonVersion,
       'model_type': modelType.name,
+      if (padding case final pad?)
+        'padding': {
+          'direction': pad.direction.name,
+          if (pad.length != null) 'length': pad.length,
+          if (pad.padToMultipleOf != null)
+            'pad_to_multiple_of': pad.padToMultipleOf,
+          if (pad.padTokenId != null) 'pad_id': pad.padTokenId,
+          if (pad.padToken != null) 'pad_token': pad.padToken,
+          'pad_type_id': pad.padTypeId,
+        },
+      if (truncation case final limit?)
+        'truncation': {
+          'direction': limit.direction.name,
+          'max_length': limit.maxLength,
+          'strategy': limit.strategy.name,
+        },
       'vocab': {
         'pieces': vocab.pieces,
         'scores': vocab.scores.toList(),
@@ -62,6 +79,10 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
         'remove_extra_whitespaces': normalizer.removeExtraWhitespaces,
         'escape_whitespaces': normalizer.escapeWhitespaces,
         'normalizer_name': normalizer.normalizerName,
+        if (normalizer.compatibilityMode != HfCompatibilityMode.dartDefault)
+          'hf_compatibility_mode': normalizer.compatibilityMode.name,
+        if (normalizer.offsetPolicy != OffsetPolicy.original)
+          'offset_policy': normalizer.offsetPolicy.name,
         if (normalizer.hasCharsmap && normalizer.operations.isEmpty)
           'precompiled_charsmap': base64Encode(
             normalizer.precompiledCharsmapBytes!,
@@ -82,6 +103,8 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
           ],
       },
       'config': {
+        if (config.hfTemplate case final template?)
+          'hf_template': template.toJson(),
         'add_bos_token': config.addBosToken,
         'add_eos_token': config.addEosToken,
         'pair_eos_tokens_between_sequences':
@@ -117,6 +140,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
           'whitespace_split': preTokenizer!.whitespaceSplit,
           'use_metaspace': preTokenizer!.useMetaspace,
           'add_prefix_space': preTokenizer!.addPrefixSpace,
+          if (preTokenizer!.prefixFirstOnly) 'prefix_first_only': true,
           'replacement': preTokenizer!.replacement,
           'split': preTokenizer!.split,
         },
@@ -171,6 +195,41 @@ class TokenizerJsonLoader {
     return fromJsonString(json, config: config);
   }
 
+  static (HfCompatibilityMode, OffsetPolicy) _readPolicies(
+    Map<String, dynamic> data,
+  ) {
+    T read<T extends Enum>(String key, List<T> values, T fallback) {
+      if (!data.containsKey(key)) return fallback;
+      return values.firstWhere(
+        (value) => value.name == data[key],
+        orElse: () => throw FormatException('Invalid $key: ${data[key]}'),
+      );
+    }
+
+    if (data.containsKey('hf_precompiled_mode')) {
+      if (data.containsKey('hf_compatibility_mode') ||
+          data.containsKey('offset_policy')) {
+        throw const FormatException('Conflicting HF policy fields');
+      }
+      final old = read(
+        'hf_precompiled_mode',
+        HfPrecompiledMode.values,
+        HfPrecompiledMode.compatible,
+      );
+      return (old.compatibilityMode, old.offsetPolicy);
+    }
+    return (
+      data['hf_compatibility_mode'] == 'legacy'
+          ? HfCompatibilityMode.dartDefault
+          : read(
+              'hf_compatibility_mode',
+              HfCompatibilityMode.values,
+              HfCompatibilityMode.dartDefault,
+            ),
+      read('offset_policy', OffsetPolicy.values, OffsetPolicy.original),
+    );
+  }
+
   static SentencePieceTokenizer _fromJsonMap(
     Map<String, dynamic> data,
     SentencePieceConfig? config,
@@ -181,9 +240,13 @@ class TokenizerJsonLoader {
     }
 
     // Validate version
-    final version = data['version'] as String?;
+    final version = data['version'];
     if (version == null) {
       throw const FormatException('Missing version in tokenizer JSON');
+    }
+
+    if (version != '1.0' && version != kTokenizerJsonVersion) {
+      throw FormatException('Unsupported snapshot version: $version');
     }
 
     // Parse model type
@@ -245,6 +308,7 @@ class TokenizerJsonLoader {
         normalizerData['remove_extra_whitespaces'] as bool? ?? true;
     final escapeWhitespaces =
         normalizerData['escape_whitespaces'] as bool? ?? true;
+    final (compatibilityMode, offsetPolicy) = _readPolicies(normalizerData);
     final normalizerName = normalizerData['normalizer_name'] as String? ?? '';
     Uint8List? precompiledCharsmap;
     final charsmapB64 = normalizerData['precompiled_charsmap'] as String?;
@@ -294,6 +358,8 @@ class TokenizerJsonLoader {
         whitespaceSplit: preTokenizerData['whitespace_split'] as bool? ?? false,
         useMetaspace: preTokenizerData['use_metaspace'] as bool? ?? true,
         addPrefixSpace: preTokenizerData['add_prefix_space'] as bool? ?? true,
+        prefixFirstOnly:
+            preTokenizerData['prefix_first_only'] as bool? ?? false,
         replacement: preTokenizerData['replacement'] as String? ?? '\u2581',
         split: preTokenizerData['split'] as bool? ?? true,
       );
@@ -310,6 +376,7 @@ class TokenizerJsonLoader {
       final configData = data['config'] as Map<String, dynamic>?;
       if (configData != null) {
         finalConfig = SentencePieceConfig(
+          hfTemplate: HfTemplate.parse(configData['hf_template']),
           addBosToken: configData['add_bos_token'] as bool? ?? false,
           addEosToken: configData['add_eos_token'] as bool? ?? false,
           pairEosTokensBetweenSequences:
@@ -416,6 +483,8 @@ class TokenizerJsonLoader {
       ),
       normalizerSpec: NormalizerSpec(
         name: normalizerName,
+        compatibilityMode: compatibilityMode,
+        offsetPolicy: offsetPolicy,
         precompiledCharsmap:
             operations.any((operation) => operation.type == 'Precompiled')
             ? null
@@ -434,14 +503,86 @@ class TokenizerJsonLoader {
       addedTokens: rules,
       config: finalConfig,
     );
+    final ruleIds = {for (final rule in rules) rule.id};
     for (final id in addedIds) {
       tokenizer.vocab.addTokenAtId(
         pieces[id],
         id,
         score: scores[id],
         special: types[id] == PieceType.control.value,
+        ruleOnly:
+            tokenizer.normalizer.matchNormalizedTokens && ruleIds.contains(id),
       );
     }
+    if (version == kTokenizerJsonVersion) {
+      _restoreSettings(tokenizer, data);
+    }
     return tokenizer;
+  }
+
+  static void _restoreSettings(
+    SentencePieceTokenizer tokenizer,
+    Map<String, dynamic> data,
+  ) {
+    T enumField<T extends Enum>(Object? value, List<T> choices, String key) =>
+        choices.firstWhere(
+          (e) => e.name == value,
+          orElse: () => throw FormatException('Invalid $key: $value'),
+        );
+
+    int? number(
+      Map<String, dynamic> section,
+      String key, {
+      int min = 0,
+      int? max,
+    }) {
+      if (!section.containsKey(key)) return null;
+      final value = section[key];
+      if (value is! int || value < min || (max != null && value > max)) {
+        throw FormatException('Invalid $key: $value');
+      }
+      return value;
+    }
+
+    final pad = data['padding'];
+    if (pad != null) {
+      if (pad is! Map<String, dynamic> ||
+          (pad['pad_token'] != null && pad['pad_token'] is! String)) {
+        throw const FormatException('Invalid snapshot padding');
+      }
+      tokenizer.enablePadding(
+        direction: enumField(
+          pad['direction'],
+          SpPaddingDirection.values,
+          'padding.direction',
+        ),
+        length: number(pad, 'length'),
+        padToMultipleOf: number(pad, 'pad_to_multiple_of', min: 1),
+        padTokenId: number(pad, 'pad_id', max: 0x7fffffff),
+        padToken: pad['pad_token'] as String?,
+        padTypeId: number(pad, 'pad_type_id', max: 255) ?? 0,
+      );
+    }
+    final limit = data['truncation'];
+    if (limit != null) {
+      if (limit is! Map<String, dynamic>) {
+        throw const FormatException('Invalid snapshot truncation');
+      }
+      tokenizer.enableTruncation(
+        maxLength:
+            number(limit, 'max_length') ??
+            (throw const FormatException('Missing max_length')),
+        direction: enumField(
+          limit['direction'],
+          SpTruncationDirection.values,
+          'truncation.direction',
+        ),
+        strategy: enumField(
+          limit['strategy'],
+          TruncationStrategy.values,
+          'truncation.strategy',
+        ),
+      );
+    }
   }
 }

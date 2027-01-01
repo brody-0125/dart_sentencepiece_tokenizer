@@ -125,8 +125,8 @@ class UnigramAlgorithm implements TokenizationAlgorithm {
     void Function(int, int, int) emit,
   ) {
     // A literal unknown label is itself a valid vocabulary entry.
-    if (vocab.contains(run)) {
-      emit(vocab.pieceToId(run), start, end);
+    if (vocab.modelPieceId(run) case final id?) {
+      emit(id, start, end);
       return;
     }
     final bytes = utf8.encode(run);

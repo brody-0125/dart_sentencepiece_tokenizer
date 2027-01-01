@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Added independent `HfCompatibilityMode` and `OffsetPolicy` loader options.
+  The defaults are `dartDefault` and `original`. Select `huggingFace` for both
+  to reproduce the tested Hugging Face tokenizers 0.23.3 behavior.
+- Snapshot schema 1.1 stores padding, truncation, template and alignment
+  settings. The reader still accepts version 1.0.
+
+### Fixed
+
+- When upgrading from 1.4.4, HF BPE models with `fuse_unk: true` can emit
+  fewer unknown IDs (#76). Keep the old snapshot to reproduce cached IDs.
+- Ordered HF normalizers now track original rune spans through deletions,
+  replacements, expansions and prepends (#78). Recompute cached offsets.
+- HF mode handles Unicode whitespace, normalized added tokens, pair
+  truncation direction, repeated sequences and special-token templates.
+  Changing the compatibility mode can change token IDs.
+- Preserved default UTF-16 regular expression behavior for ordered
+  replacements and older snapshots. HF mode now handles Metaspace
+  prefix policies, overlapping added tokens, fixed padding with a
+  multiple, and additional Unicode and zero-width regex cases.
+
 ## [1.4.4] - 2026-12-28
 
 ### Added
