@@ -97,13 +97,21 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: .dart_tool/fixtures
-          key: hf-78-e316b82d-${{ hashFiles('test/fixtures/manifest.json') }}
+          key: hf-82-e316b82d-${{ hashFiles('test/fixtures/manifest.json') }}
       - name: Fetch pinned HF fixtures
         run: |
           set -euo pipefail
           for model in $(jq -r 'to_entries[] | select(any(.value.files[]; .env | endswith("TOKENIZER_JSON"))) | .key' test/fixtures/manifest.json); do
             dart run tool/fixtures.dart fetch "$model"
           done
+          for model in native-t5 native-xlm-r native-embeddinggemma; do
+            dart run tool/fixtures.dart fetch "$model"
+          done
+          gemma4=.dart_tool/fixtures/91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc
+          if ! test -f "$gemma4"; then
+            curl --fail --location --retry 3 -o "$gemma4" \
+              https://huggingface.co/google/gemma-4-E4B-it/resolve/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c/tokenizer.json
+          fi
           if ! echo "e316b82de11d0f951f370943b3c438311629547285129b0b81dadabd01bca665  $NLLB_TOKENIZER_JSON" | sha256sum --check --status; then
             curl --fail --location --retry 3 --output "$NLLB_TOKENIZER_JSON" \
               https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/3045d0b0a7b9fac1fd50d7733d14205efcd12d8e/tokenizer.json

@@ -478,7 +478,9 @@ class TokenizerJsonLoader {
         treatWhitespaceAsSuffix: suffix,
         hfUnigramDecoder: decoder,
         fuseUnk:
-            (modelType != ModelType.bpe || data['native_bpe'] != null) &&
+            (modelType != ModelType.bpe ||
+                (compatibilityMode == HfCompatibilityMode.huggingFace &&
+                    data['native_bpe'] != null)) &&
             (data['fuse_unk'] as bool? ?? false),
       ),
       normalizerSpec: NormalizerSpec(

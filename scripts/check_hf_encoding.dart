@@ -9,7 +9,9 @@ void main(List<String> args) {
   final options = args.first == 'default' ? null : parseOptions(args.first);
   final cases = jsonDecode(File(args[1]).readAsStringSync()) as List;
   for (final path in args.skip(2)) {
-    final t = options == null
+    final t = path.startsWith("native:")
+        ? SentencePieceTokenizer.fromModelFileSync(path.substring(7))
+        : options == null
         ? HuggingFaceTokenizerLoader.fromJsonFileSync(path)
         : HuggingFaceTokenizerLoader.fromJsonFileSync(
             path,
