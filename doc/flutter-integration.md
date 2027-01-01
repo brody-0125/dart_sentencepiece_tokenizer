@@ -19,3 +19,29 @@ Creating it in `build` can parse the vocabulary on every rebuild.
 For an app smoke test, pin one input and its reference IDs in a Flutter
 test. Load the actual asset and compare the complete ID list on every
 target platform before updating weights.
+
+## Hugging Face JSON assets
+
+Register `assets/tokenizer.json` in the Flutter asset list. Load the original
+HF file as a string so the same code can run without a filesystem path.
+
+```dart
+import 'package:dart_sentencepiece_tokenizer/dart_sentencepiece_tokenizer.dart';
+import 'package:flutter/services.dart';
+
+Future<SentencePieceTokenizer> loadHfTokenizer() async {
+  final json = await rootBundle.loadString('assets/tokenizer.json');
+  return HuggingFaceTokenizerLoader.fromJsonString(
+    json,
+    compatibilityMode: HfCompatibilityMode.dartDefault,
+    offsetPolicy: OffsetPolicy.original,
+  );
+}
+```
+
+The two explicit settings above are the 1.5.0 defaults. To try HF encoding
+with original source spans, change only `compatibilityMode` to
+`HfCompatibilityMode.huggingFace`. Compare IDs and masks before switching.
+If the asset was produced by `toJson()`, use
+`TokenizerJsonLoader.fromJsonString(json)` to restore its saved settings.
+See the [migration guide](migration-1.5.0.md) for cache and rollback checks.

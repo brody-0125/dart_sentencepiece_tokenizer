@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.5.0] - 2027-01-01
 
+### Upgrading from 1.4.x
+
+- Existing loaders keep their default encoding behavior from 1.4.4.
+  Recompute cached source offsets for ordered HF normalizers. If upgrading
+  from 1.4.0–1.4.3, also compare IDs, sequence lengths and decoded text
+  before reusing an index. Earlier fixes changed these outputs.
+- New snapshots restore padding and truncation. Version 1.4.4 can read
+  schema 1.1 but ignores those settings, and rejects HF-mode schema 1.2.
+  Keep versioned snapshots for rollback.
+- See the [migration guide](doc/migration-1.5.0.md) and
+  [runnable configuration example](example/migrate_1_5.dart).
+
 ### Added
 
 - Added independent `HfCompatibilityMode` and `OffsetPolicy` loader options.
@@ -15,8 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HF mode respects ordered BPE pairs, including byte and unknown symbols,
   and writes schema 1.2 snapshots. Reload the original HF JSON to replace
   snapshots from earlier development builds (#82).
-- Snapshot schema 1.1 stores padding, truncation, template and alignment
-  settings. The reader still accepts version 1.0.
+- Native models and default-mode HF models write schema 1.1. The reader
+  still accepts schema 1.0. Reapply runtime settings after loading 1.0.
 
 ### Changed
 
@@ -28,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - HF BPE honors `fuse_unk` only in `HfCompatibilityMode.huggingFace` (#76, #82).
   Default encoding preserves separate unknown IDs from 1.4.4.
+- In HF mode, BPE byte encoding requires `model.byte_fallback: true`.
+  Default mode keeps inferring a missing flag from the decoder (#83).
 - Ordered HF normalizers now track original rune spans through deletions,
   replacements, expansions and prepends (#78). Recompute cached offsets.
 - HF mode handles Unicode whitespace, normalized added tokens, pair
