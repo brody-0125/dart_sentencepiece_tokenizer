@@ -64,8 +64,6 @@ class SpTruncationConfig {
 
 /// Configuration for SentencePiece tokenizer.
 class SentencePieceConfig {
-  /// When present, the compiled HF template controls special-token placement.
-  final HfTemplate? hfTemplate;
   final bool addBosToken;
   final bool addEosToken;
   final int pairEosTokensBetweenSequences;
@@ -73,7 +71,6 @@ class SentencePieceConfig {
   final int pairSpecialTypeId;
 
   const SentencePieceConfig({
-    this.hfTemplate,
     this.addBosToken = false,
     this.addEosToken = false,
     this.pairEosTokensBetweenSequences = 1,
@@ -92,6 +89,26 @@ class SentencePieceConfig {
     addBosToken: true,
     addEosToken: false,
   );
+}
+
+/// Optional template configuration without extending the 1.4.4 interface.
+class HfSentencePieceConfig extends SentencePieceConfig {
+  final HfTemplate? hfTemplate;
+  const HfSentencePieceConfig({
+    required this.hfTemplate,
+    super.addBosToken,
+    super.addEosToken,
+    super.pairEosTokensBetweenSequences,
+    super.pairTypeId,
+    super.pairSpecialTypeId,
+  });
+}
+
+extension TemplateConfig on SentencePieceConfig {
+  HfTemplate? get hfTemplate => switch (this) {
+    final HfSentencePieceConfig config => config.hfTemplate,
+    _ => null,
+  };
 }
 
 /// An added token declared by a Hugging Face tokenizer.json.
@@ -450,7 +467,7 @@ class SentencePieceTokenizer {
               (!_normalizer.matchNormalizedTokens && result.length > fixed)
           ? result.length
           : fixed;
-      result = result.withPadding(
+      result = result.withTemplatePadding(
         targetLength: _roundedPaddingTarget(target),
         padTokenId: padTokenId,
         padToken: padToken,
@@ -492,7 +509,7 @@ class SentencePieceTokenizer {
 
       results = results
           .map(
-            (e) => e.withPadding(
+            (e) => e.withTemplatePadding(
               targetLength: targetLength,
               padTokenId: padTokenId,
               padToken: padToken,
@@ -793,6 +810,9 @@ class SentencePieceTokenizer {
     final workerCount = numWorkers ?? _getOptimalWorkerCount(texts.length);
     final chunkSize = (texts.length / workerCount).ceil();
 
+    // Capture only the compact worker data and config. Reading this.config
+    // inside Isolate.run would also send the live vocabulary and pair map.
+    final workerConfig = config;
     final modelData = _SerializableModelData.fromTokenizer(this);
     final truncation = _truncationConfig;
     final futures = <Future<List<_EncodingData>>>[];
@@ -809,7 +829,7 @@ class SentencePieceTokenizer {
           () => _encodeChunkInIsolate(
             chunk,
             modelData,
-            config,
+            workerConfig,
             addSpecialTokens,
             truncation,
           ),
@@ -1447,11 +1467,21 @@ class SentencePieceTokenizer {
     List<int> contentChars,
   ) {
     if (start >= chars.length) return null;
+    final width = _normalizer.rawProbeLength(chars[start], contentChars.length);
+    if (width != null) {
+      final end = start + width;
+      if (width <= 0 || end > chars.length) return null;
+      final candidate = String.fromCharCodes(chars, start, end);
+      return _normalizer.normalize(candidate) ==
+              String.fromCharCodes(contentChars)
+          ? end
+          : null;
+    }
     final maxLength = contentChars.length + 32;
     final endLimit = start + maxLength < chars.length
         ? start + maxLength
         : chars.length;
-    if (!_normalizer.mayStartWith(chars, start, endLimit, contentChars.first)) {
+    if (!_normalizer.mayStartWith(chars, start, endLimit, contentChars)) {
       return null;
     }
     final content = String.fromCharCodes(contentChars);
@@ -1859,28 +1889,46 @@ class _TokenizedPiece {
 
 typedef _AddedPattern = (SpAddedToken, List<int>);
 
-// Most raw special tokens start with a small set of runes. Always
-// consider lstrip and normalized probes even at unrelated positions.
-// Keep declaration order for ties without duplicating candidate lists.
+// Keep declaration order for equal-length matches, including rules that
+// can match after left stripping or normalization of a raw candidate.
 class _AddedPatterns {
   final List<_AddedPattern> all;
-  final _initials = <int>{};
+  final _byFirst = <int, List<_AddedPattern>>{};
   final _fallback = <_AddedPattern>[];
 
   _AddedPatterns(this.all, {required bool probeRaw}) {
+    bool fallback(SpAddedToken token) =>
+        token.lstrip || (probeRaw && token.normalized);
+
     for (final entry in all) {
       final (token, chars) = entry;
       if (chars.isEmpty) continue;
-      if (token.lstrip || (probeRaw && token.normalized)) {
+      if (fallback(token)) {
         _fallback.add(entry);
       } else {
-        _initials.add(chars.first);
+        _byFirst[chars.first] ??= [];
+      }
+    }
+    if (_byFirst.isEmpty) return;
+    // Bound both construction time and storage to O(number of rules).
+    if (_fallback.length * _byFirst.length > all.length) {
+      _byFirst.updateAll((_, _) => all);
+      return;
+    }
+    for (final entry in all) {
+      final (token, chars) = entry;
+      if (chars.isEmpty) continue;
+      if (fallback(token)) {
+        for (final bucket in _byFirst.values) {
+          bucket.add(entry);
+        }
+      } else {
+        _byFirst[chars.first]!.add(entry);
       }
     }
   }
 
-  List<_AddedPattern> candidates(int first) =>
-      _initials.contains(first) ? all : _fallback;
+  List<_AddedPattern> candidates(int first) => _byFirst[first] ?? _fallback;
 }
 
 class _AddedTokenMatch {

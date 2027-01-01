@@ -145,11 +145,27 @@ class SpNormalizer {
       op.replacement == ' ' &&
       (op.pattern == ' {2,}' || op.pattern == ' +');
 
-  bool mayStartWith(List<int> input, int start, int end, int first) {
-    if (first > 0x7f || input[start] == first) return true;
+  /// With only prefix and escape flags, every input rune contributes one
+  /// output rune. A dummy prefix depends only on the first input rune.
+  /// Return null when edits could change the length of a nonempty prefix.
+  int? rawProbeLength(int first, int normalizedLength) {
+    if (usesOrderedPipeline ||
+        nativeBpe ||
+        _nativeUnigram ||
+        _charsmap != null ||
+        removeExtraWhitespaces) {
+      return null;
+    }
+    return addDummyPrefix && !_isWhitespace(first)
+        ? normalizedLength - 1
+        : normalizedLength;
+  }
+
+  bool mayStartWith(List<int> input, int start, int end, List<int> target) {
+    if (target.first > 0x7f) return true;
     return _prefixProbe?.mayStartWithAscii(
           String.fromCharCodes(input, start, end),
-          first,
+          target,
         ) ??
         true;
   }

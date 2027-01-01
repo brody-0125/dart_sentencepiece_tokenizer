@@ -115,7 +115,7 @@ class HfTemplate {
       }
       final e = sequence == 0 ? a : b!;
       for (var i = 0; i < e.length; i++) {
-        builder.addToken(
+        builder.addTemplateToken(
           token: e.tokens[i],
           id: e.ids[i],
           typeId: step.typeId,

@@ -239,57 +239,13 @@ class Encoding {
     String padToken = '[PAD]',
     bool padOnRight = true,
     int padTypeId = 0,
-    int? padSequenceId,
-  }) {
-    if (length >= targetLength) {
-      return this;
-    }
-
-    final srcLen = length;
-    final dstOffset = padOnRight ? 0 : targetLength - srcLen;
-
-    final paddedTokens = List<String>.filled(targetLength, padToken);
-    paddedTokens.setRange(dstOffset, dstOffset + srcLen, tokens);
-
-    final paddedIds = Int32List(targetLength);
-    paddedIds.fillRange(0, targetLength, padTokenId);
-    paddedIds.setRange(dstOffset, dstOffset + srcLen, ids);
-
-    final paddedTypeIds = Uint8List(targetLength);
-    paddedTypeIds.fillRange(0, targetLength, padTypeId);
-    paddedTypeIds.setRange(dstOffset, dstOffset + srcLen, typeIds);
-
-    final paddedAttentionMask = Uint8List(targetLength);
-    paddedAttentionMask.setRange(dstOffset, dstOffset + srcLen, attentionMask);
-
-    final paddedSpecialTokensMask = Uint8List(targetLength);
-    paddedSpecialTokensMask.fillRange(0, targetLength, 1);
-    paddedSpecialTokensMask.setRange(
-      dstOffset,
-      dstOffset + srcLen,
-      specialTokensMask,
-    );
-
-    final paddedOffsets = List<(int, int)>.filled(targetLength, (0, 0));
-    paddedOffsets.setRange(dstOffset, dstOffset + srcLen, offsets);
-
-    final paddedWordIds = List<int?>.filled(targetLength, null);
-    paddedWordIds.setRange(dstOffset, dstOffset + srcLen, wordIds);
-
-    final paddedSequenceIds = List<int?>.filled(targetLength, padSequenceId);
-    paddedSequenceIds.setRange(dstOffset, dstOffset + srcLen, sequenceIds);
-
-    return Encoding._typed(
-      tokens: paddedTokens,
-      ids: paddedIds,
-      typeIds: paddedTypeIds,
-      attentionMask: paddedAttentionMask,
-      specialTokensMask: paddedSpecialTokensMask,
-      offsets: paddedOffsets,
-      wordIds: paddedWordIds,
-      sequenceIds: paddedSequenceIds,
-    );
-  }
+  }) => withTemplatePadding(
+    targetLength: targetLength,
+    padTokenId: padTokenId,
+    padToken: padToken,
+    padOnRight: padOnRight,
+    padTypeId: padTypeId,
+  );
 
   Encoding withPaddingToMultipleOf({
     required int multiple,
@@ -297,7 +253,6 @@ class Encoding {
     String padToken = '[PAD]',
     bool padOnRight = true,
     int padTypeId = 0,
-    int? padSequenceId,
   }) {
     if (multiple <= 0) return this;
 
@@ -311,7 +266,6 @@ class Encoding {
       padToken: padToken,
       padOnRight: padOnRight,
       padTypeId: padTypeId,
-      padSequenceId: padSequenceId,
     );
   }
 
@@ -503,17 +457,14 @@ class EncodingBuilder {
     required (int, int) offset,
     int? wordId,
     int? sequenceId,
-    bool includeSequence = true,
-  }) {
-    _tokens.add(token);
-    _ids.add(id);
-    _typeIds.add(typeId);
-    _attentionMask.add(1);
-    _specialTokensMask.add(0);
-    _offsets.add(offset);
-    _wordIds.add(wordId);
-    _sequenceIds.add(includeSequence ? sequenceId ?? typeId : null);
-  }
+  }) => addTemplateToken(
+    token: token,
+    id: id,
+    typeId: typeId,
+    offset: offset,
+    wordId: wordId,
+    sequenceId: sequenceId,
+  );
 
   void addSpecialToken({
     required String token,
@@ -550,5 +501,87 @@ class EncodingBuilder {
     _offsets.clear();
     _wordIds.clear();
     _sequenceIds.clear();
+  }
+}
+
+// Internal template metadata stays outside the public 1.4.4 interfaces.
+extension TemplatePadding on Encoding {
+  Encoding withTemplatePadding({
+    required int targetLength,
+    required int padTokenId,
+    String padToken = '[PAD]',
+    bool padOnRight = true,
+    int padTypeId = 0,
+    int? padSequenceId,
+  }) {
+    if (length >= targetLength) {
+      return this;
+    }
+
+    final srcLen = length;
+    final dstOffset = padOnRight ? 0 : targetLength - srcLen;
+
+    final paddedTokens = List<String>.filled(targetLength, padToken);
+    paddedTokens.setRange(dstOffset, dstOffset + srcLen, tokens);
+
+    final paddedIds = Int32List(targetLength);
+    paddedIds.fillRange(0, targetLength, padTokenId);
+    paddedIds.setRange(dstOffset, dstOffset + srcLen, ids);
+
+    final paddedTypeIds = Uint8List(targetLength);
+    paddedTypeIds.fillRange(0, targetLength, padTypeId);
+    paddedTypeIds.setRange(dstOffset, dstOffset + srcLen, typeIds);
+
+    final paddedAttentionMask = Uint8List(targetLength);
+    paddedAttentionMask.setRange(dstOffset, dstOffset + srcLen, attentionMask);
+
+    final paddedSpecialTokensMask = Uint8List(targetLength);
+    paddedSpecialTokensMask.fillRange(0, targetLength, 1);
+    paddedSpecialTokensMask.setRange(
+      dstOffset,
+      dstOffset + srcLen,
+      specialTokensMask,
+    );
+
+    final paddedOffsets = List<(int, int)>.filled(targetLength, (0, 0));
+    paddedOffsets.setRange(dstOffset, dstOffset + srcLen, offsets);
+
+    final paddedWordIds = List<int?>.filled(targetLength, null);
+    paddedWordIds.setRange(dstOffset, dstOffset + srcLen, wordIds);
+
+    final paddedSequenceIds = List<int?>.filled(targetLength, padSequenceId);
+    paddedSequenceIds.setRange(dstOffset, dstOffset + srcLen, sequenceIds);
+
+    return Encoding._typed(
+      tokens: paddedTokens,
+      ids: paddedIds,
+      typeIds: paddedTypeIds,
+      attentionMask: paddedAttentionMask,
+      specialTokensMask: paddedSpecialTokensMask,
+      offsets: paddedOffsets,
+      wordIds: paddedWordIds,
+      sequenceIds: paddedSequenceIds,
+    );
+  }
+}
+
+extension TemplateBuilder on EncodingBuilder {
+  void addTemplateToken({
+    required String token,
+    required int id,
+    required int typeId,
+    required (int, int) offset,
+    int? wordId,
+    int? sequenceId,
+    bool includeSequence = true,
+  }) {
+    _tokens.add(token);
+    _ids.add(id);
+    _typeIds.add(typeId);
+    _attentionMask.add(1);
+    _specialTokensMask.add(0);
+    _offsets.add(offset);
+    _wordIds.add(wordId);
+    _sequenceIds.add(includeSequence ? sequenceId ?? typeId : null);
   }
 }

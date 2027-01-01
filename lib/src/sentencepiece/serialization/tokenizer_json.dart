@@ -408,7 +408,7 @@ class TokenizerJsonLoader {
     } else {
       final configData = data['config'] as Map<String, dynamic>?;
       if (configData != null) {
-        finalConfig = SentencePieceConfig(
+        finalConfig = HfSentencePieceConfig(
           hfTemplate: HfTemplate.parse(configData['hf_template']),
           addBosToken: configData['add_bos_token'] as bool? ?? false,
           addEosToken: configData['add_eos_token'] as bool? ?? false,

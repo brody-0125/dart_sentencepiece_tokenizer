@@ -177,19 +177,33 @@ class PrecompiledCharsmap {
     return decodeLiteralUtf8(output.takeBytes());
   }
 
-  /// Can any nonempty prefix of this window normalize to a string
-  /// starting with [ascii]? A miss excludes every shorter trie match.
-  /// For a hit covering only the first rune, all prefixes use the same
-  /// mapping. Deletions and longer hits require the full candidate search.
-  bool mayStartWithAscii(String window, int ascii) {
+  /// Rule out mismatches in the first two ASCII bytes. A single-rune
+  /// mapping is shared by every prefix containing that rune. A longer
+  /// trie hit may hide a different match on a shorter prefix, so defer.
+  bool mayStartWithAscii(String window, List<int> target) {
+    if (_array.isEmpty) return true;
     final bytes = utf8.encode(window);
-    if (bytes.first == ascii) return true;
-    if (_array.isEmpty) return false;
-    final hit = _prefixMatch(bytes, 0, null);
-    if (hit == null) return false;
-    return hit.$1 != _utf8CharLength(bytes.first) ||
-        hit.$2.isEmpty ||
-        hit.$2.first == ascii;
+    // A subsequent space fold may change what follows a leading space.
+    final count = target.length > 1 && target.first != 0x20 && target[1] < 0x80
+        ? 2
+        : 1;
+    var matched = 0;
+    for (var pos = 0; pos < bytes.length;) {
+      final width = _utf8CharLength(bytes[pos]);
+      final hit = _prefixMatch(bytes, pos, null);
+      if (hit == null) {
+        if (bytes[pos] != target[matched++]) return false;
+        if (matched == count) return true;
+      } else {
+        if (hit.$1 != width) return true;
+        for (final byte in hit.$2) {
+          if (byte != target[matched++]) return false;
+          if (matched == count) return true;
+        }
+      }
+      pos += width;
+    }
+    return false;
   }
 
   /// HF probes the first trie leaf in a grapheme shorter than six UTF-8

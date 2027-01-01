@@ -53,7 +53,7 @@ Requires Dart SDK `>=3.10.7 <4.0.0`. CI tests Dart 3.10 through
 
 ```yaml
 dependencies:
-  dart_sentencepiece_tokenizer: ^1.4.4
+  dart_sentencepiece_tokenizer: ^1.5.0
 ```
 
 ## Quick Start
@@ -157,7 +157,7 @@ final encoding = tokenizer.encodePair(
 // Sequential batch
 final encodings = tokenizer.encodeBatch(['Hello', 'World', 'Test']);
 
-// Parallel batch (uses Isolates for batches >= 8)
+// Batches of 8+ use isolates when there are no added-token rules.
 final encodings = await tokenizer.encodeBatchParallel(texts);
 
 // Pair batch

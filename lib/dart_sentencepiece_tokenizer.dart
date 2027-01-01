@@ -15,6 +15,7 @@ export 'src/sentencepiece/sentencepiece_tokenizer.dart'
     show
         SentencePieceTokenizer,
         SentencePieceConfig,
+        HfSentencePieceConfig,
         SpAddedToken,
         SpPaddingConfig,
         SpPaddingDirection,
