@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.5.0] - 2027-01-01
 
 ### Added
 
@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   snapshots from earlier development builds (#82).
 - Snapshot schema 1.1 stores padding, truncation, template and alignment
   settings. The reader still accepts version 1.0.
+
+### Changed
+
+- Added-token matching narrows candidates by initial rune and normalization
+  width (#81). Template handling keeps the 1.4.4 interfaces of `Encoding`,
+  `EncodingBuilder` and `SentencePieceConfig` intact.
 
 ### Fixed
 

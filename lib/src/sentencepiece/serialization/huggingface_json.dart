@@ -179,7 +179,7 @@ class HuggingFaceTokenizerLoader {
     if (config != null) {
       finalConfig = config;
     } else {
-      finalConfig = SentencePieceConfig(
+      finalConfig = HfSentencePieceConfig(
         hfTemplate: mode == HfCompatibilityMode.dartDefault
             ? null
             : HfTemplate.parse(

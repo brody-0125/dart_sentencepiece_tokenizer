@@ -64,8 +64,6 @@ class SpTruncationConfig {
 
 /// Configuration for SentencePiece tokenizer.
 class SentencePieceConfig {
-  /// When present, the compiled HF template controls special-token placement.
-  final HfTemplate? hfTemplate;
   final bool addBosToken;
   final bool addEosToken;
   final int pairEosTokensBetweenSequences;
@@ -73,7 +71,6 @@ class SentencePieceConfig {
   final int pairSpecialTypeId;
 
   const SentencePieceConfig({
-    this.hfTemplate,
     this.addBosToken = false,
     this.addEosToken = false,
     this.pairEosTokensBetweenSequences = 1,
@@ -92,6 +89,26 @@ class SentencePieceConfig {
     addBosToken: true,
     addEosToken: false,
   );
+}
+
+/// Optional template configuration without extending the 1.4.4 interface.
+class HfSentencePieceConfig extends SentencePieceConfig {
+  final HfTemplate? hfTemplate;
+  const HfSentencePieceConfig({
+    required this.hfTemplate,
+    super.addBosToken,
+    super.addEosToken,
+    super.pairEosTokensBetweenSequences,
+    super.pairTypeId,
+    super.pairSpecialTypeId,
+  });
+}
+
+extension TemplateConfig on SentencePieceConfig {
+  HfTemplate? get hfTemplate => switch (this) {
+    final HfSentencePieceConfig config => config.hfTemplate,
+    _ => null,
+  };
 }
 
 /// An added token declared by a Hugging Face tokenizer.json.
@@ -450,7 +467,7 @@ class SentencePieceTokenizer {
               (!_normalizer.matchNormalizedTokens && result.length > fixed)
           ? result.length
           : fixed;
-      result = result.withPadding(
+      result = result.withTemplatePadding(
         targetLength: _roundedPaddingTarget(target),
         padTokenId: padTokenId,
         padToken: padToken,
@@ -492,7 +509,7 @@ class SentencePieceTokenizer {
 
       results = results
           .map(
-            (e) => e.withPadding(
+            (e) => e.withTemplatePadding(
               targetLength: targetLength,
               padTokenId: padTokenId,
               padToken: padToken,
@@ -793,6 +810,9 @@ class SentencePieceTokenizer {
     final workerCount = numWorkers ?? _getOptimalWorkerCount(texts.length);
     final chunkSize = (texts.length / workerCount).ceil();
 
+    // Capture only the compact worker data and config. Reading this.config
+    // inside Isolate.run would also send the live vocabulary and pair map.
+    final workerConfig = config;
     final modelData = _SerializableModelData.fromTokenizer(this);
     final truncation = _truncationConfig;
     final futures = <Future<List<_EncodingData>>>[];
@@ -809,7 +829,7 @@ class SentencePieceTokenizer {
           () => _encodeChunkInIsolate(
             chunk,
             modelData,
-            config,
+            workerConfig,
             addSpecialTokens,
             truncation,
           ),

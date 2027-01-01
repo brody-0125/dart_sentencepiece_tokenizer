@@ -1,6 +1,6 @@
 name: dart_sentencepiece_tokenizer
 description: A lightweight pure Dart SentencePiece tokenizer supporting BPE (Gemma), Unigram (Llama), and Hugging Face tokenizer.json pipelines.
-version: 1.4.4
+version: 1.5.0
 repository: https://github.com/brody-0125/dart_sentencepiece_tokenizer
 issue_tracker: https://github.com/brody-0125/dart_sentencepiece_tokenizer/issues
 topics:
