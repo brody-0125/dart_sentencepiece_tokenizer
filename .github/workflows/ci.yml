@@ -125,6 +125,8 @@ jobs:
           python scripts/hf_normalizer_parity.py "$NLLB_TOKENIZER_JSON" --compatibility-mode huggingFace --offset-policy huggingFace --extended
           python scripts/hf_encoding_parity.py "$NLLB_TOKENIZER_JSON"
           python scripts/hf_encoding_parity.py "$NLLB_TOKENIZER_JSON" --boundaries
+      - name: Check BPE decoding against Python and published Dart 1.4.4
+        run: python scripts/hf_bpe_decoding.py "$NLLB_TOKENIZER_JSON"
 
   fixture-plan:
     runs-on: ubuntu-latest

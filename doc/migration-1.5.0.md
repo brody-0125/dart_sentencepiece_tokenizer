@@ -103,10 +103,16 @@ mode. An explicit `SentencePieceConfig` overrides that template.
 
 In HF BPE mode, byte encoding requires `model.byte_fallback: true`. With
 the flag omitted, only the default mode infers it from a ByteFallback
-decoder. When validating byte fallback, also check [byte label lookup](https://github.com/brody-0125/dart_sentencepiece_tokenizer/issues/87)
-and [decoding without a decoder](https://github.com/brody-0125/dart_sentencepiece_tokenizer/issues/88)
-if those cases apply to your model. See the [HF loader reference](../README.md#choosing-hf-encoding-and-offset-behavior)
-for the full option matrix.
+decoder. HF BPE looks up uppercase byte labels in the model vocabulary.
+For example, encoding `é` through fallback requires both `<0xC3>` and
+`<0xA9>`. Lowercase aliases do not satisfy this check.
+
+Before opting in, check your JSON decoder. For those same IDs, HF BPE
+returns `<0xC3> <0xA9>` without a decoder, `<0xC3><0xA9>` with `Fuse` and
+`é` with `ByteFallback`. Default mode keeps the 1.4.4 decoding behavior.
+Compare decoded text with your application's `skipSpecialTokens` setting.
+See the [HF loader reference](../README.md#choosing-hf-encoding-and-offset-behavior)
+for supported decoder steps.
 
 ## Snapshots and rollback
 
@@ -118,7 +124,10 @@ Keep the original model and the previous snapshot under distinct paths.
 | --- | --- | --- |
 | 1.0 from 1.4.x | Loads without saved padding or truncation. Reapply your settings. | Loads without those settings. |
 | 1.1 from native or default mode | Restores padding and truncation. | Can load the file but ignores these settings. |
-| 1.2 from HF mode | Restores HF policies, runtime settings and BPE rules where applicable. | Rejects the file with `FormatException`. |
+| 1.2 from HF mode | Restores HF policies, runtime settings, BPE rules and decoder settings. | Rejects the file with `FormatException`. |
+
+If you used a development build that saved an HF BPE snapshot without
+`hf_bpe_decoder`, reload the original `tokenizer.json` and save a new snapshot.
 
 In a rollback check, the same 1.1 snapshot of the pinned SigLIP2 tokenizer
 encoded `𐐀🫠` to length 64 in 1.5.0 and length 3 in 1.4.4. If your

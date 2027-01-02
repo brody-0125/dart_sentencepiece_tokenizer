@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Default encoding preserves separate unknown IDs from 1.4.4.
 - In HF mode, BPE byte encoding requires `model.byte_fallback: true`.
   Default mode keeps inferring a missing flag from the decoder (#83).
+- HF BPE byte fallback resolves exact uppercase labels in the model
+  vocabulary, including labels registered as special (#87).
+- HF BPE decoding follows the configured decoder and joins labels with
+  spaces when no decoder is present. Rebuild pre-release HF BPE snapshots
+  missing `hf_bpe_decoder` from the original model. Default mode retains
+  1.4.4 decoding (#88).
 - Ordered HF normalizers now track original rune spans through deletions,
   replacements, expansions and prepends (#78). Recompute cached offsets.
 - HF mode handles Unicode whitespace, normalized added tokens, pair

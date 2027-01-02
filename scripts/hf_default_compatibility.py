@@ -8,6 +8,8 @@ import tempfile
 
 from hf_encoding_parity import ROOT, models, cases, boundary_cases, FIELDS
 
+GEMMA4_SHA = "91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc"
+
 
 def digests(fixtures, inputs, lines):
     results = {}
@@ -33,7 +35,7 @@ def main():
     manifest = json.loads((ROOT / "test/fixtures/manifest.json").read_text())
     extra = {f["env"]: f["sha256"] for m in manifest.values() for f in m["files"]
              if f["env"].endswith("_MODEL")}
-    extra["HF_GEMMA4_TOKENIZER_JSON"] = "91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc"
+    extra["HF_GEMMA4_TOKENIZER_JSON"] = GEMMA4_SHA
     for name, digest in sorted(extra.items()):
         path = ROOT / ".dart_tool/fixtures" / digest
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
