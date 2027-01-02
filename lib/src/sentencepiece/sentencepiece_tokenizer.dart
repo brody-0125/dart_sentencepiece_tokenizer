@@ -862,11 +862,45 @@ class SentencePieceTokenizer {
       if (token.special) token.id,
   };
 
+  late final _hfAddedPieces = {
+    for (final token in addedTokenRules)
+      token.id: token.normalized
+          ? _normalizer.normalize(token.content)
+          : token.content,
+  };
+  late final _hfSpecialContents = {
+    for (final token in addedTokenRules)
+      if (token.special) token.content,
+  };
+
+  List<String> _hfBpeTokens(List<int> ids, bool skip) {
+    final tokens = <String>[];
+    for (final id in ids) {
+      if (id < 0 || id >= vocab.size) continue;
+      final raw = vocab.idToPiece(id);
+      final piece = _hfAddedPieces[id] ?? raw;
+      // HF checks the decoded spelling against the registered special strings.
+      if (skip &&
+          (_hfSpecialContents.contains(piece) ||
+              (raw == piece && vocab.isAddedSpecialTokenId(id)))) {
+        continue;
+      }
+      tokens.add(piece);
+    }
+    return tokens;
+  }
+
   /// Decode token IDs back to text.
   ///
   /// Consecutive byte tokens form a UTF-8 sequence. Malformed or incomplete
   /// sequences are decoded with replacement characters.
   String decode(List<int> ids, {bool skipSpecialTokens = true}) {
+    if (vocab.hfBpe case final rules?) {
+      return rules.decoder.decode(
+        _hfBpeTokens(ids, skipSpecialTokens),
+        streaming: false,
+      );
+    }
     final decoder = vocab.hfUnigramDecoder;
     // HF filters registered specials before decoding. An unk_id alone
     // does not register its spelling as a special token.
@@ -1873,6 +1907,18 @@ class SentencePieceTokenizer {
       'SentencePieceTokenizer(modelType: $modelType, vocabSize: $vocabSize)';
 }
 
+/// Internal entry point for TextStreamer. Leave a trailing byte run pending.
+extension StreamingPrefix on SentencePieceTokenizer {
+  String decodePrefix(List<int> ids, {required bool skipSpecialTokens}) {
+    final rules = vocab.hfBpe;
+    if (rules == null) return decode(ids, skipSpecialTokens: skipSpecialTokens);
+    return rules.decoder.decode(
+      _hfBpeTokens(ids, skipSpecialTokens),
+      streaming: true,
+    );
+  }
+}
+
 class _TokenizedPiece {
   final int id;
   final String token;
@@ -1982,7 +2028,7 @@ class _SerializableModelData {
   final bool treatWhitespaceAsSuffix;
   final HfUnigramDecoder? hfUnigramDecoder;
   final bool fuseUnk;
-  final (Uint32List, bool, bool)? hfBpe;
+  final (Uint32List, bool, bool, Map<String, Object>?)? hfBpe;
   final ModelType modelType;
   final bool addDummyPrefix;
   final bool removeExtraWhitespaces;
@@ -2075,7 +2121,12 @@ class _SerializableModelData {
       hfUnigramDecoder: tokenizer.vocab.hfUnigramDecoder,
       fuseUnk: tokenizer.fuseUnknownTokens,
       hfBpe: switch (tokenizer.vocab.hfBpe) {
-        final rules? => (rules.pack(), rules.ignoreMerges, rules.hasUnknown),
+        final rules? => (
+          rules.pack(),
+          rules.ignoreMerges,
+          rules.hasUnknown,
+          rules.decoder.toJson(),
+        ),
         null => null,
       },
       modelType: tokenizer.modelType,
@@ -2175,6 +2226,7 @@ class _SerializableModelData {
             table.$1,
             table.$2,
             table.$3,
+            table.$4,
             pieces,
           ),
           null => null,

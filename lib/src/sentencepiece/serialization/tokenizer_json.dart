@@ -52,6 +52,7 @@ extension SentencePieceTokenizerJson on SentencePieceTokenizer {
         'hf_merges': rules.pack(),
         'ignore_merges': rules.ignoreMerges,
         'has_unknown': rules.hasUnknown,
+        'hf_bpe_decoder': rules.decoder.toJson(),
       },
       'model_type': modelType.name,
       if (padding case final pad?)
@@ -330,6 +331,11 @@ class TokenizerJsonLoader {
       );
     }
     final strictBpe = hf && modelType == ModelType.bpe;
+    if (strictBpe != data.containsKey('hf_bpe_decoder')) {
+      throw const FormatException(
+        'Inconsistent HF BPE decoder. Reload the original tokenizer.json.',
+      );
+    }
     if (!strictBpe && data.containsKey('hf_merges') ||
         hf && data['native_bpe'] == true) {
       throw const FormatException('Inconsistent HF BPE metadata');
@@ -339,6 +345,7 @@ class TokenizerJsonLoader {
             data['hf_merges'],
             data['ignore_merges'],
             data['has_unknown'],
+            data['hf_bpe_decoder'],
             pieces,
           )
         : null;

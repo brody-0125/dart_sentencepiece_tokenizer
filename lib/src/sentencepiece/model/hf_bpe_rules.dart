@@ -1,18 +1,23 @@
 import 'dart:typed_data';
 
+import 'hf_bpe_decoder.dart';
+
 /// A missing table selects legacy BPE. An empty table forbids all pair merges.
 class HfBpeRules {
   final bool ignoreMerges;
   final bool hasUnknown;
+  final HfBpeDecoder decoder;
   final Map<(int, int), (int, int)> _pairs = {};
 
-  HfBpeRules._(this.ignoreMerges, this.hasUnknown);
+  HfBpeRules._(this.ignoreMerges, this.hasUnknown, Object? decoder)
+    : decoder = HfBpeDecoder.parse(decoder);
 
   (int, int)? lookup(int left, int right) => _pairs[(left, right)];
 
   factory HfBpeRules.parse(
     Map<String, dynamic> model,
     Map<String, dynamic> vocab,
+    Object? decoder,
   ) {
     final ids = Uint8List(vocab.length);
     for (final id in vocab.values) {
@@ -40,7 +45,7 @@ class HfBpeRules {
         (unk != null && !vocab.containsKey(unk))) {
       throw const FormatException('Invalid HF BPE model or missing merges');
     }
-    final rules = HfBpeRules._(ignore, unk != null);
+    final rules = HfBpeRules._(ignore, unk != null, decoder);
     var rank = 0;
     for (final raw in merges) {
       if (raw is String && raw.startsWith('#version')) continue;
@@ -81,6 +86,7 @@ class HfBpeRules {
     Object? data,
     Object? ignore,
     Object? unknown,
+    Object? decoder,
     List<String> pieces,
   ) {
     if (data is! List ||
@@ -89,7 +95,7 @@ class HfBpeRules {
         unknown is! bool) {
       throw const FormatException('Invalid HF BPE snapshot table');
     }
-    final rules = HfBpeRules._(ignore, unknown);
+    final rules = HfBpeRules._(ignore, unknown, decoder);
     int read(int index) {
       final id = data[index];
       if (id is! int || id < 0 || id >= pieces.length) {

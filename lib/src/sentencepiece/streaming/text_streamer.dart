@@ -92,7 +92,7 @@ class TextStreamer implements BaseStreamer {
     _tokenCache.add(tokenId);
 
     // Decode all accumulated tokens
-    final text = _tokenizer.decode(
+    final text = _tokenizer.decodePrefix(
       _tokenCache,
       skipSpecialTokens: _skipSpecialTokens,
     );
