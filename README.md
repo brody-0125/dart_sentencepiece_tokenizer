@@ -8,6 +8,10 @@
 
 A lightweight, pure Dart implementation of SentencePiece tokenizer. Load SentencePiece `.model` files in Flutter, on the web or on a server without FFI or native libraries. Supports BPE, Unigram and selected Hugging Face `tokenizer.json` pipelines.
 
+**New in 1.5.0** — Choose Hugging Face tokenization and offset handling
+independently. Existing loaders keep their default encoding behavior.
+[Upgrade from 1.4.x](#upgrading-from-14x-to-150) · [Migration guide](doc/migration-1.5.0.md) · [Changelog](CHANGELOG.md)
+
 ## Contributors
 
 - [Sasha Denisov (@DenisovAV)](https://github.com/DenisovAV)
@@ -58,21 +62,40 @@ dependencies:
 
 ## Upgrading from 1.4.x to 1.5.0
 
-Keep your current loader and options for the first comparison. HF JSON
-defaults to `HfCompatibilityMode.dartDefault` and `OffsetPolicy.original`.
-Switching to HF mode is optional and can change token IDs and input lengths.
+Keep your current model revision, loader and options for the first comparison.
+The dependency constraint `^1.4.4` allows 1.5.0. Check the resolved version
+in `pubspec.lock` after updating dependencies.
 
-- **From 1.4.4** — Default IDs and masks matched across 12 pinned models.
-  Recompute saved source offsets. Normalization can change the span of a
-  token even when its ID stays the same.
+- **From 1.4.4** — Recompute saved source offsets. In 47,232 comparisons
+  across 12 pinned models, default IDs and masks matched, while offsets
+  differed in 7,044 cases. Default BPE decoding matched in 10,302 comparisons
+  across five pinned models.
 - **From 1.4.0–1.4.3** — Compare IDs, lengths and decoded text on your own
   inputs before reusing cached token counts or an embedding index. Include
   any snapshots your app loads.
 - **If you save snapshots** — 1.5.0 restores padding and truncation settings
   from new snapshots. Keep the old files for rollback.
 
-See the [migration guide](doc/migration-1.5.0.md) for version-specific
-examples and rollout checks. From a repository checkout, run
+For HF JSON, the default settings are `HfCompatibilityMode.dartDefault`
+and `OffsetPolicy.original`. Opting into HF mode can change IDs and input
+lengths. To compare both modes while keeping source offsets for highlighting,
+load the same original `tokenizer.json` string twice.
+
+```dart
+final defaults = HuggingFaceTokenizerLoader.fromJsonString(sourceJson);
+final hf = HuggingFaceTokenizerLoader.fromJsonString(
+  sourceJson,
+  compatibilityMode: HfCompatibilityMode.huggingFace,
+  offsetPolicy: OffsetPolicy.original,
+);
+const input = 'Hello, world!';
+print(defaults.encode(input).ids);
+print(hf.encode(input).ids);
+```
+
+See the [configuration table](#choosing-hf-encoding-and-offset-behavior)
+and [migration guide](doc/migration-1.5.0.md) for version-specific checks.
+From a repository checkout, run
 [`dart run example/migrate_1_5.dart`](example/migrate_1_5.dart) to compare
 both modes and restore a snapshot without downloading a model.
 
@@ -870,9 +893,10 @@ keep their existing matching rules.
 
 ### JSON snapshot compatibility
 
-HF mode writes schema 1.2 with `vocab.piece_scores` and, for BPE, a required
-ranked merge table. Older readers reject these files. Regenerate snapshots
-from unreleased HF builds using the original tokenizer JSON.
+HF mode writes schema 1.2 with `vocab.piece_scores`. BPE snapshots also
+require the ranked merge table and the `hf_bpe_decoder` field, even when
+the decoder is null. Older readers reject schema 1.2. Rebuild snapshots
+that lack these fields from the original tokenizer JSON.
 
 Native models and `dartDefault` write schema 1.1. Both 1.1 and 1.2 save
 padding and truncation settings, including direction and strategy.
