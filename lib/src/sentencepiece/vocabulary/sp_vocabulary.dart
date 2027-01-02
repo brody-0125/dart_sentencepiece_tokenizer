@@ -120,12 +120,20 @@ class SpVocabulary {
         (userDefined ??= Trie()).insert(text, i);
       }
 
-      // Track byte fallback tokens
-      if (byteToId != null && piece.isByte) {
+      if (byteToId != null && spec.hfBpe == null && piece.isByte) {
         final byteValue = _extractByteValue(text);
         if (byteValue != null) {
           byteToId[byteValue] = i;
         }
+      }
+    }
+
+    // HF BPE looks up exact uppercase labels in the model vocabulary.
+    // Added-token metadata may classify a valid byte label as special.
+    if (byteToId != null && spec.hfBpe != null) {
+      for (var i = 0; i < 256; i++) {
+        final hex = i.toRadixString(16).toUpperCase().padLeft(2, '0');
+        byteToId[i] = pieceToId['<0x$hex>'] ?? -1;
       }
     }
 
@@ -295,6 +303,7 @@ class SpVocabulary {
     if (_byteToId == null) return null;
     if (byteValue < 0 || byteValue > 255) return null;
     final id = _byteToId[byteValue];
+    if (hfBpe != null && _ruleOnlyIds.contains(id)) return null;
     return id >= 0 ? id : null;
   }
 
